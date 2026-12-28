@@ -1,0 +1,75 @@
+name: MetroDesk
+options:
+  bundleIdPrefix: com.asray
+  createIntermediateGroups: true
+  deploymentTarget: { macOS: "13.0" }
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    ARCHS: "arm64 x86_64"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+packages:
+  MetroCore: { path: Packages/MetroCore }
+targets:
+  MetroDesk:
+    type: application
+    platform: macOS
+    sources: [App]
+    dependencies:
+      - { package: MetroCore, product: MetroCore }
+      - { package: MetroCore, product: MetroUI }
+      - { target: MetroDeskWidget }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.asray.metrodesk
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Config/App.entitlements
+    info:
+      path: Config/App-Info.plist
+      properties:
+        CFBundleDisplayName: MetroDesk
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSApplicationCategoryType: public.app-category.travel
+        LSUIElement: true
+        NSLocationUsageDescription: MetroDesk uses your location to list nearby stations and bus stops. It stays on this Mac.
+        NSLocationWhenInUseUsageDescription: MetroDesk uses your location to list nearby stations and bus stops. It stays on this Mac.
+        # macOS 13 lacks WMATA's root certificate. ATS only honours the app's own check (ServerTrust.swift) with this
+        # per-domain exception. The app never uses http, and that check validates every connection.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            api.wmata.com:
+              NSExceptionAllowsInsecureHTTPLoads: true
+              NSExceptionMinimumTLSVersion: TLSv1.2
+              NSExceptionRequiresForwardSecrecy: true
+        CFBundleURLTypes: [{ CFBundleURLName: com.asray.metrodesk, CFBundleURLSchemes: [metrodesk] }]
+  MetroDeskWidget:
+    type: app-extension
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources: [Widget]
+    dependencies:
+      - { package: MetroCore, product: MetroCore }
+      - { package: MetroCore, product: MetroUI }
+      - { sdk: WidgetKit.framework }
+      - { sdk: SwiftUI.framework }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.asray.metrodesk.widget
+        CODE_SIGN_ENTITLEMENTS: Config/Widget.entitlements
+    info:
+      path: Config/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: MetroDesk
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+schemes:
+  MetroDesk:
+    build: { targets: { MetroDesk: all } }
+    test: { targets: [{ package: MetroCore/MetroCoreTests }] }
