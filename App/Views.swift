@@ -51,6 +51,7 @@ struct StatusBanner: View {
             banner("Demo mode: trains, buses, arrivals and alerts here are simulated.", "Use live data") { model.settings.demo = false }
         } else {
             switch model.keyState {
+            case .loading: banner("Waiting for permission to read your saved API key. If macOS asks, enter your Mac password and choose Always Allow.", nil) {}
             case .missing: banner("Add a WMATA API key to see live arrivals.", "Try demo mode") { model.settings.demo = true }
             case .invalid: banner("WMATA rejected the saved API key. Enter a new one in Settings.", nil) {}
             case .unreadable(let m): banner("Couldn't read the API key. \(m)", nil) {}

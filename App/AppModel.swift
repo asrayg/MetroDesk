@@ -5,7 +5,7 @@ import MetroUI
 import SwiftUI
 import WidgetKit
 
-enum KeyState: Equatable { case missing, present, invalid, unreadable(String) }
+enum KeyState: Equatable { case loading, missing, present, invalid, unreadable(String) }
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -61,11 +61,20 @@ final class AppModel: ObservableObject {
         #if DEBUG
         if let k = ProcessInfo.processInfo.environment["METRODESK_KEY"] { keyBox.value = k; keyState = .present; return }
         #endif
-        do {
-            let k = try keychain.read()
-            keyBox.value = k
-            keyState = k?.isEmpty == false ? .present : .missing
-        } catch { keyState = .unreadable(error.localizedDescription) }
+        // After an update macOS may ask for permission to read the key. Waiting for that must not freeze the app.
+        keyState = .loading
+        let keychain = keychain
+        Task { [weak self] in
+            let result = await Task.detached { Result { try keychain.read() } }.value
+            guard let self, self.keyState == .loading else { return }
+            switch result {
+            case .success(let k):
+                self.keyBox.value = k
+                self.keyState = k?.isEmpty == false ? .present : .missing
+            case .failure(let e): self.keyState = .unreadable(e.localizedDescription)
+            }
+            self.restart()
+        }
     }
     /// Checks the key with WMATA before saving it to the Keychain.
     func saveKey(_ raw: String) async throws {
@@ -170,6 +179,7 @@ final class AppModel: ObservableObject {
             apply(DemoEngine(network: network, bus: bus).snapshot(at: Date(), favorites: tracked))
             return visible.isEmpty ? 30 : 5
         }
+        if keyState == .loading { return 300 }
         guard keyState == .present else {
             snapshot.fail(.railPredictions, WMATAError.missingKey.localizedDescription)
             return 300
