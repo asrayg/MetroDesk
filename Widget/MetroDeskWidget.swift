@@ -22,14 +22,16 @@ struct StopEntity: AppEntity {
     let name: String
     let isBus: Bool
     var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", subtitle: isBus ? "Bus stop" : "Station") }
+    /// Follows the user instead of a fixed station.
+    static let nearest = StopEntity(StopRef(kind: .rail, stopID: "nearest", name: "Nearest station"))
     init(_ s: StopRef) { id = s.id; name = s.name; isBus = s.kind == .bus }
 }
 
 struct StopQuery: EntityStringQuery {
-    func entities(for ids: [String]) async throws -> [StopEntity] { Shared.stops.filter { ids.contains($0.id) }.map(StopEntity.init) }
+    func entities(for ids: [String]) async throws -> [StopEntity] { (ids.contains(StopEntity.nearest.id) ? [.nearest] : []) + Shared.stops.filter { ids.contains($0.id) }.map(StopEntity.init) }
     func entities(matching text: String) async throws -> [StopEntity] { Shared.stops.filter { $0.name.localizedCaseInsensitiveContains(text) }.map(StopEntity.init) }
     /// Favorites first (including bus stops added in the app), then every station.
-    func suggestedEntities() async throws -> [StopEntity] { Shared.stops.map(StopEntity.init) }
+    func suggestedEntities() async throws -> [StopEntity] { [.nearest] + Shared.stops.map(StopEntity.init) }
     func defaultResult() async -> StopEntity? { StopEntity(Shared.settings.primary) }
 }
 
@@ -58,10 +60,10 @@ struct Entry: TimelineEntry { let date: Date; let content: WidgetContent }
 struct Provider: AppIntentTimelineProvider {
     private func content(_ c: ConfigureWidget, _ snapshot: TransitSnapshot, _ date: Date) -> WidgetContent {
         let settings = Shared.settings
-        let stop = c.stop.flatMap { e in Shared.stops.first { $0.id == e.id } } ?? settings.primary
+        let stop = (c.stop?.id == StopEntity.nearest.id ? snapshot.nearestStation : c.stop.flatMap { e in Shared.stops.first { $0.id == e.id } }) ?? settings.primary
         return WidgetContent(snapshot: snapshot, network: snapshot.isDemo ? .bundled : Shared.network, stop: stop,
                              themeID: ThemeID(rawValue: c.theme.rawValue) ?? settings.theme,
-                             direction: c.direction == .both ? nil : c.direction == .one ? "1" : "2", showBuses: c.buses, date: date)
+                             direction: c.direction == .both ? nil : c.direction == .one ? "1" : "2", showBuses: c.buses, date: date, buffer: settings.commute.bufferMinutes)
     }
     func placeholder(in context: Context) -> Entry {
         Entry(date: .now, content: content(ConfigureWidget(), DemoEngine().snapshot(at: .now, favorites: []), .now))

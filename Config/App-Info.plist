@@ -53,8 +53,8 @@
 		</dict>
 	</dict>
 	<key>NSLocationUsageDescription</key>
-	<string>MetroDesk uses your location to list nearby stations and bus stops. It stays on this Mac.</string>
+	<string>MetroDesk uses your location to list nearby stations and bus stops. Apple Maps uses it to work out walking times.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>MetroDesk uses your location to list nearby stations and bus stops. It stays on this Mac.</string>
+	<string>MetroDesk uses your location to list nearby stations and bus stops. Apple Maps uses it to work out walking times.</string>
 </dict>
 </plist>

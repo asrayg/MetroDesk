@@ -64,7 +64,8 @@ public enum Mapping {
                                 _ source: Vehicle.Source, _ n: TransitNetwork) -> Vehicle {
         Vehicle(id: "rail-\(id)", kind: .rail, line: line.rawValue, coordinate: c,
                 destination: d?.DestinationStationCode.flatMap { n.station(code: $0)?.name },
-                cars: d?.CarCount.flatMap { $0 > 0 ? $0 : nil }, reportedAt: at, source: source)
+                cars: d?.CarCount.flatMap { $0 > 0 ? $0 : nil }, reportedAt: at, source: source,
+                bearing: n.heading(line: line, at: c, destination: d?.DestinationStationCode.flatMap { n.station(code: $0)?.id }))
     }
 
     public static func buses(_ list: [DTO.BusPosition], now: Date) -> [Vehicle] {

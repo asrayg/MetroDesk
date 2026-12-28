@@ -99,8 +99,11 @@ public struct Vehicle: Codable, Hashable, Sendable, Identifiable {
     public var cars: Int?
     public var reportedAt: Date
     public var source: Source
+    /// Degrees clockwise from north, along the track toward the destination.
+    public var bearing: Double?
     public init(id: String, kind: TransitKind, line: String, coordinate: Coordinate, destination: String? = nil,
-                cars: Int? = nil, reportedAt: Date, source: Source) {
+                cars: Int? = nil, reportedAt: Date, source: Source, bearing: Double? = nil) {
+        self.bearing = bearing
         self.id = id; self.kind = kind; self.line = line; self.coordinate = coordinate
         self.destination = destination; self.cars = cars; self.reportedAt = reportedAt; self.source = source
     }
@@ -174,6 +177,8 @@ public struct TransitSnapshot: Codable, Sendable, Equatable {
     public var alerts: [ServiceAlert]
     public var outages: [ServiceAlert]
     public var feeds: [String: FeedStatus]
+    /// Walking times from the user's location, nearest first. nil until a location is known.
+    public var walks: [Walk]?
 
     public init(isDemo: Bool = false, boards: [String: StopBoard] = [:], vehicles: [Vehicle] = [],
                 alerts: [ServiceAlert] = [], outages: [ServiceAlert] = [], feeds: [String: FeedStatus] = [:]) {

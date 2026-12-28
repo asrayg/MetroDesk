@@ -165,7 +165,7 @@ final class LogicTests: XCTestCase {
         m.update([v(38.90)], now: now)
         XCTAssertEqual(m.positions(at: now)[0].1.lat, 38.90)
         m.update([v(38.91)], now: now.addingTimeInterval(10))
-        let mid = m.positions(at: now.addingTimeInterval(11.25))[0].1.lat
+        let mid = m.positions(at: now.addingTimeInterval(10 + VehicleMotion.duration / 2))[0].1.lat
         XCTAssertEqual(mid, 38.905, accuracy: 0.0001)
         XCTAssertEqual(m.positions(at: now.addingTimeInterval(500))[0].1.lat, 38.91, "must hold at the last report, never run on")
         m.update([v(39.20)], now: now.addingTimeInterval(520))
@@ -182,6 +182,35 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(net.station(abbreviation: "Brnch Av", line: .green)?.id, "F11")
         XCTAssertNil(net.station(abbreviation: "NewCrlton", line: .red))
         XCTAssertNil(net.station(abbreviation: "No Passenger", line: .red))
+    }
+    func testWalksListFavoritesAndNearestStations() {
+        let courtHouse = net.station(code: "K01")!
+        let w = Walk.candidates(from: courtHouse.coordinate, favorites: [.rosslyn], network: net)
+        XCTAssertEqual(w.first?.stop.stopID, "K01")
+        XCTAssertEqual(w.filter { $0.stop.stopID == "C05" }.count, 1, "a favorite that is also nearby appears once")
+        XCTAssertTrue((20...30).contains(w.first { $0.stop.stopID == "C05" }!.minutes))
+        let far = Walk(stop: .rosslyn, meters: 16_093, minutes: 262, isEstimate: true)
+        XCTAssertEqual(far.label, "10.0 mi away")
+        var s = TransitSnapshot(); s.walks = w
+        XCTAssertEqual(s.nearestStation?.stopID, "K01")
+    }
+    func testHeadingFollowsTrackTowardDestination() throws {
+        let c = net.station(code: "A08")!.coordinate // Friendship Heights
+        let south = try XCTUnwrap(net.heading(line: .red, at: c, destination: "B11")), north = try XCTUnwrap(net.heading(line: .red, at: c, destination: "A15"))
+        XCTAssertTrue((90...270).contains(south), "\(south)")
+        XCTAssertTrue(north < 90 || north > 270, "\(north)")
+        XCTAssertNil(net.heading(line: .red, at: c, destination: nil))
+    }
+    func testLeaveAdviceUsesWalkingTime() {
+        var s = TransitSnapshot()
+        let deps = [3.0, 12].map { Departure(id: "\($0)", kind: .rail, line: "OR", destination: "Vienna", arrival: now.addingTimeInterval($0 * 60)) }
+        s.boards["rail:C05"] = StopBoard(stop: .rosslyn, departures: deps, fetchedAt: now)
+        func content() -> WidgetContent { WidgetContent(snapshot: s, network: net, stop: .rosslyn, themeID: .map, date: now) }
+        XCTAssertNil(content().catchable, "no walking time means no advice")
+        s.walks = [Walk(stop: .rosslyn, meters: 400, minutes: 6, isEstimate: false)]
+        XCTAssertEqual(content().catchable?.id, "12.0")
+        XCTAssertEqual(content().leaveText, "Leave in 4 min")
+        XCTAssertEqual(content().useful([1.0, 2, 3, 12].map { m in Departure(id: "\(m)", kind: .rail, line: "OR", destination: "", arrival: now.addingTimeInterval(m * 60)) }).count, 4, "only this stop's own missed trains are trimmed")
     }
     func testDestinationShortening() {
         XCTAssertEqual(ShortName.fit("Vienna", 8), "Vienna")

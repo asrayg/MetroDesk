@@ -21,6 +21,9 @@ final class AppModel: ObservableObject {
     let store: SharedStore
     let location = LocationService()
     let reminders = ReminderService()
+    private let walking = WalkService()
+    private var walks: [Walk]?
+    var openPane: ((Pane) -> Void)?
     private let keychain = KeychainStore()
     private let keyBox = KeyBox()
     private let client: WMATAClient
@@ -46,6 +49,8 @@ final class AppModel: ObservableObject {
         snapshot = cached.flatMap { $0.isDemo == s.demo ? $0 : nil } ?? TransitSnapshot(isDemo: s.demo)
         let box = keyBox
         client = WMATAClient { box.value }
+        walks = snapshot.walks
+        location.$coordinate.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.updateWalks() }.store(in: &bag)
         location.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
         loadKey()
     }
@@ -84,7 +89,9 @@ final class AppModel: ObservableObject {
         let c = NSWorkspace.shared.notificationCenter
         c.publisher(for: NSWorkspace.screensDidSleepNotification).sink { [weak self] _ in self?.asleep = true; self?.loop?.cancel() }.store(in: &bag)
         c.publisher(for: NSWorkspace.screensDidWakeNotification).sink { [weak self] _ in self?.asleep = false; self?.restart() }.store(in: &bag)
+        firstRunSetup()
         if settings.useLocation { location.start() }
+        updateWalks()
         restart()
     }
 
@@ -106,6 +113,33 @@ final class AppModel: ObservableObject {
         startLoop()
         refreshMapData()
     }
+
+    /// Runs once after onboarding. macOS shows its own permission prompt before any location is shared.
+    private func firstRunSetup() {
+        guard settings.onboarded else { return }
+        if !settings.askedLocation {
+            settings.askedLocation = true
+            if settings.manualLocation == nil { settings.useLocation = true }
+        }
+        if !settings.seededWidget {
+            settings.seededWidget = true
+            // WidgetKit widgets need macOS 14, so older systems start with one of the app's own.
+            if #unavailable(macOS 14.0), settings.desktopWidgets.isEmpty { settings.desktopWidgets = [DesktopWidget(stop: settings.primary)] }
+        }
+    }
+
+    private func updateWalks() {
+        walking.update(from: here, favorites: tracked, network: network) { [weak self] w in
+            guard let self else { return }
+            self.walks = w
+            self.snapshot.walks = w
+            self.reloadWidgets()
+        }
+    }
+
+    func stop(for w: DesktopWidget) -> StopRef { w.stop ?? snapshot.nearestStation ?? settings.primary }
+    /// Trains only: buses would bury a small map.
+    var railMotion: VehicleMotion { motion.only(.rail) }
 
     func refreshNow() { due = [:]; startLoop() }
 
@@ -203,6 +237,9 @@ final class AppModel: ObservableObject {
     }
 
     private func apply(_ s: TransitSnapshot) {
+        var s = s
+        s.walks = walks
+        updateWalks()
         let alertsChanged = Set(s.alerts.map(\.id)) != lastAlertIDs
         lastAlertIDs = Set(s.alerts.map(\.id))
         snapshot = s
@@ -313,6 +350,10 @@ final class AppModel: ObservableObject {
         }
         if old.demo != settings.demo { restart() }
         else if old.favorites != settings.favorites || old.places != settings.places || old.refresh != settings.refresh { refreshNow() }
+        if old.onboarded != settings.onboarded { firstRunSetup() }
+        if old.manualLocation != settings.manualLocation || old.favorites != settings.favorites || old.places != settings.places || old.useLocation != settings.useLocation {
+            DispatchQueue.main.async { self.updateWalks() }
+        }
         if old.wallpaper != settings.wallpaper { apply(snapshot) }
         if old.useLocation != settings.useLocation { settings.useLocation ? location.start() : location.stop() }
     }

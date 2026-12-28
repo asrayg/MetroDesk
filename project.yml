@@ -37,8 +37,8 @@ targets:
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         LSApplicationCategoryType: public.app-category.travel
         LSUIElement: true
-        NSLocationUsageDescription: MetroDesk uses your location to list nearby stations and bus stops. It stays on this Mac.
-        NSLocationWhenInUseUsageDescription: MetroDesk uses your location to list nearby stations and bus stops. It stays on this Mac.
+        NSLocationUsageDescription: MetroDesk uses your location to list nearby stations and bus stops. Apple Maps uses it to work out walking times.
+        NSLocationWhenInUseUsageDescription: MetroDesk uses your location to list nearby stations and bus stops. Apple Maps uses it to work out walking times.
         # macOS 13 lacks WMATA's root certificate. ATS only honours the app's own check (ServerTrust.swift) with this
         # per-domain exception. The app never uses http, and that check validates every connection.
         NSAppTransportSecurity:

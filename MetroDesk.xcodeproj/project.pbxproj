@@ -14,6 +14,7 @@
 		3712A55E7E30E77E6473C1D1 /* MetroCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2608FD7B1879790D44D928C3 /* MetroCore */; };
 		4847C22D230D64FE8E1EB2DE /* Main.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3DCEFC5B613653B5E5E2C78 /* Main.swift */; };
 		4AED62E9282AF514D6440DEF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A3047E4F3648D5E94EBC00B1 /* Assets.xcassets */; };
+		5962DE6EFED06BC80A089412 /* DesktopWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EF6D0DB7707C52750F783F /* DesktopWidgets.swift */; };
 		7090C3E6A312D295123E0872 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3790A0923E8818A0C53AE8EE /* Views.swift */; };
 		84CAD78C406CDF3DD22B22DD /* MetroDeskWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C567E5748BAAC4A6747E689 /* MetroDeskWidget.swift */; };
 		A85DE39A1BC5E01C3AFC3E19 /* Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EA72E90E108E8DCAB88130 /* Services.swift */; };
@@ -56,6 +57,7 @@
 		8E8FC3424098C930EEEF64DD /* MetroCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MetroCore; path = Packages/MetroCore; sourceTree = SOURCE_ROOT; };
 		A3047E4F3648D5E94EBC00B1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B0486C26BEE927800BAC8472 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		B9EF6D0DB7707C52750F783F /* DesktopWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWidgets.swift; sourceTree = "<group>"; };
 		BE801AB835591FBFE7BBE1C5 /* Wallpaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Wallpaper.swift; sourceTree = "<group>"; };
 		C43BCE7EB9D44BF6A0CBE77A /* MetroDeskWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MetroDeskWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D3DCEFC5B613653B5E5E2C78 /* Main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Main.swift; sourceTree = "<group>"; };
@@ -91,6 +93,7 @@
 			children = (
 				B0486C26BEE927800BAC8472 /* AppModel.swift */,
 				A3047E4F3648D5E94EBC00B1 /* Assets.xcassets */,
+				B9EF6D0DB7707C52750F783F /* DesktopWidgets.swift */,
 				D3DCEFC5B613653B5E5E2C78 /* Main.swift */,
 				10EA72E90E108E8DCAB88130 /* Services.swift */,
 				3790A0923E8818A0C53AE8EE /* Views.swift */,
@@ -253,6 +256,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				29ED2FC89E20D84D404D331B /* AppModel.swift in Sources */,
+				5962DE6EFED06BC80A089412 /* DesktopWidgets.swift in Sources */,
 				4847C22D230D64FE8E1EB2DE /* Main.swift in Sources */,
 				A85DE39A1BC5E01C3AFC3E19 /* Services.swift in Sources */,
 				7090C3E6A312D295123E0872 /* Views.swift in Sources */,

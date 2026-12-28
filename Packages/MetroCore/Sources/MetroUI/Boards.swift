@@ -156,6 +156,9 @@ public struct WallpaperScene: View {
                 VStack(alignment: .leading, spacing: unit * 0.65) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(b.stop.name).font(.transit(unit * 1.15, .bold)).foregroundStyle(theme.primary).lineLimit(1)
+                        if let walk = input.snapshot.walk(to: b.stop) {
+                            Label(walk.shortLabel, systemImage: "figure.walk").font(.transit(unit * 0.85)).foregroundStyle(theme.accent).fixedSize()
+                        }
                         Spacer()
                         FreshnessLabel(snapshot: input.snapshot, freshness: input.snapshot.boardFreshness(b.stop, now: now), theme: theme, size: unit * 0.72)
                     }
@@ -166,6 +169,8 @@ public struct WallpaperScene: View {
                     ForEach(list) { DepartureRow($0, now: now, size: unit * 1.3, theme: theme, width: w) }
                 }
             }
+            let others = (input.snapshot.walks ?? []).filter { w in w.stop.kind == .rail && w.isWalkable && !boards.contains { $0.stop.id == w.stop.id } }
+            if !others.isEmpty { NearbyStrip(walks: Array(others.prefix(2)), snapshot: input.snapshot, now: now, theme: theme, size: unit * 0.9) }
             if boards.isEmpty { Text("Waiting for arrivals").font(.transit(unit)).foregroundStyle(theme.secondary) }
             Spacer(minLength: 0)
             if s.wallpaper.showAlerts {

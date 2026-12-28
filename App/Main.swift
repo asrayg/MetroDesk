@@ -23,6 +23,7 @@ enum Main {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate, UNUserNotificationCenterDelegate {
     private let model = AppModel()
     private var wallpaper: WallpaperController?
+    private var widgets: DesktopWidgetController?
     private var status: NSStatusItem!
     private let popover = NSPopover()
     private var window: NSWindow?
@@ -30,7 +31,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     func applicationDidFinishLaunching(_ n: Notification) {
         // A second copy would double API use and fight over the desktop.
-        if let id = Bundle.main.bundleIdentifier, let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0 != .current }) {
+        var alone = false
+        #if DEBUG
+        alone = ProcessInfo.processInfo.environment["METRODESK_HOME"] != nil
+        #endif
+        if !alone, let id = Bundle.main.bundleIdentifier, let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0 != .current }) {
             other.activate(options: [])
             NSApp.terminate(nil)
             return
@@ -47,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         popover.contentViewController = host
 
         wallpaper = WallpaperController(model: model)
+        widgets = DesktopWidgetController(model: model)
+        model.openPane = { [weak self] in self?.showWindow($0) }
         model.start()
         model.$snapshot.combineLatest(model.$settings).receive(on: RunLoop.main).sink { [weak self] _ in self?.updateStatus() }.store(in: &bag)
         Timer.publish(every: 15, tolerance: 5, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.updateStatus() }.store(in: &bag)
@@ -149,7 +156,10 @@ enum Previews {
         let now = Date(timeIntervalSince1970: 1_798_466_520)
         let net = TransitNetwork.bundled, stop = BusNetwork.bundled.stops.first { $0.routes.contains("A58") }?.ref
         let favorites = [StopRef.rosslyn] + [stop].compactMap { $0 }
-        let snap = DemoEngine().snapshot(at: now, favorites: favorites)
+        var snap = DemoEngine().snapshot(at: now, favorites: favorites)
+        snap.walks = [Walk(stop: .rosslyn, meters: 420, minutes: 6, isEstimate: false),
+                      Walk(stop: net.station(code: "K01")!.ref, meters: 900, minutes: 12, isEstimate: false),
+                      Walk(stop: net.station(code: "C06")!.ref, meters: 1500, minutes: 19, isEstimate: false)]
         var motion = VehicleMotion()
         motion.update(snap.vehicles, now: .distantPast)
         func save<V: View>(_ v: V, _ name: String, scale: CGFloat = 2) {
@@ -174,6 +184,7 @@ enum Previews {
             save(frame(SmallWidgetView(c), 170, 170), "widget-small-\(theme.rawValue)")
             save(frame(MediumWidgetView(c), 364, 170), "widget-medium-\(theme.rawValue)")
             save(frame(LargeWidgetView(c), 364, 382), "widget-large-\(theme.rawValue)")
+            save(frame(LargeWidgetView(c), 400, 520), "desktop-large-\(theme.rawValue)")
         }
         print("Rendered to \(dir.path)")
     }

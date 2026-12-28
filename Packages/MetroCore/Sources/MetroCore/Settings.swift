@@ -33,6 +33,23 @@ public struct WallpaperSettings: Codable, Hashable, Sendable {
     public init() {}
 }
 
+/// A widget drawn by the app itself, for macOS 13 or anyone who wants one that updates continuously.
+public struct DesktopWidget: Codable, Hashable, Sendable, Identifiable {
+    public enum Size: String, Codable, CaseIterable, Sendable { case small, medium, large
+        public var name: String { rawValue.capitalized }
+        public var points: CGSize {
+            switch self {
+            case .small: CGSize(width: 190, height: 190); case .medium: CGSize(width: 400, height: 200); case .large: CGSize(width: 400, height: 520)
+            }
+        }
+    }
+    public var id = UUID()
+    public var size = Size.large
+    /// nil follows the station nearest to the user, falling back to the first favorite.
+    public var stop: StopRef? = .rosslyn
+    public init(size: Size = .large, stop: StopRef? = .rosslyn) { self.size = size; self.stop = stop }
+}
+
 public struct AppSettings: Codable, Hashable, Sendable {
     public var onboarded = false
     public var demo = false
@@ -46,6 +63,10 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var manualLocationName: String?
     public var places: [SavedPlace] = []
     public var commute = CommuteSettings()
+    public var desktopWidgets: [DesktopWidget] = []
+    /// One-time setup steps already done, so turning something off is respected.
+    public var askedLocation = false
+    public var seededWidget = false
     public init() {}
     public var primary: StopRef { favorites.first ?? .rosslyn }
 }

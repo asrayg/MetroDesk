@@ -19,14 +19,16 @@ This builds the app, copies it to `/Applications` and opens it. Choose a station
 | | macOS 13 | macOS 14 and later |
 |---|---|---|
 | App, wallpaper, menu bar, commute | Yes | Yes |
-| Widgets | No | Yes |
+| Desktop widgets drawn by the app | Yes | Yes |
+| System widgets (WidgetKit) | No | Yes |
 
-Widgets need macOS 14 because per-widget configuration uses App Intents.
+System widgets need macOS 14 because per-widget configuration uses App Intents. On macOS 13 the app starts with one of its own desktop widgets instead: drag to move it, right-click to change size or station.
 
 ## What it does
 
 - **Wallpaper:** all six lines, trains, buses, favorite stations, clock and alerts, on every display. It sits behind desktop icons and ignores clicks. *Rendered picture* mode is a fallback that updates your actual desktop picture once a minute, and puts the old one back when you turn it off or quit.
 - **Widgets:** small (next three), medium (both directions with train length) and large (map, departures, alert). Each has its own stop, direction and theme.
+- **Walking times:** how long it takes to walk to your station and others nearby, using Apple Maps directions, with a "Leave in 4 min" countdown. Trains you can't reach in time are dimmed. A `~` marks a straight-line estimate, used when directions aren't available.
 - **Menu bar:** next arrival, with a compact dashboard on click.
 - **Commute:** saved places, walking time, buffer, "leave at" times and optional reminders. Trains that don't reach your destination are filtered out.
 - **Themes:** Departure Board, Metro Map and Minimal.
@@ -37,13 +39,13 @@ Widgets need macOS 14 because per-widget configuration uses App Intents.
 
 | Marker | Source |
 |---|---|
-| Solid train | Coordinate WMATA reported in GTFS-Realtime |
-| Hollow train | Estimated from the train's track circuit, when no coordinate was reported |
+| Filled train | Coordinate WMATA reported in GTFS-Realtime |
+| Hollow (dark) train | Estimated from the train's track circuit, when no coordinate was reported |
 | Small square | Bus coordinate reported by WMATA |
 
 A track circuit is placed proportionally between its two neighbouring stations, using WMATA's own `StandardRoutes` order and the GTFS track shape. Circuits that can't be mapped are not drawn. In two spot checks (about 60 trains each) the median gap between estimate and reported coordinate was 29 m and 93 m, and 90% were within about 320 m.
 
-Markers glide between the last two positions received, then stop. MetroDesk never projects a vehicle forward. Reports older than five minutes are dropped, and old data is labelled stale.
+Trains point toward their destination along the track. Markers glide between the last two positions received, then stop. MetroDesk never projects a vehicle forward. Reports older than five minutes are dropped, and old data is labelled stale.
 
 ## Data use
 
@@ -63,7 +65,7 @@ Routes, stops and map shapes come from WMATA's current GTFS files, checked daily
 ## Privacy and security
 
 - The API key is stored only in your login Keychain and sent only to `api.wmata.com`, in a header.
-- Location stays on your Mac. Address search uses Apple Maps.
+- Your location is sent to Apple Maps to get walking directions, and to nobody else. Address search uses Apple Maps too. Turn location off under Stations & stops, or enter an address instead.
 - There is no backend and no analytics.
 - WMATA's certificate chains to a root that macOS 13 doesn't include. The app bundles that one public root (Sectigo R46, checked by fingerprint) and trusts it for `api.wmata.com` only. Its App Transport Security exception exists for the same reason; see `ServerTrust.swift`.
 

@@ -58,7 +58,7 @@ public struct VehicleMotion: Equatable, Sendable {
     public private(set) var vehicles: [Vehicle] = []
     private var from: [String: Coordinate] = [:]
     public private(set) var start = Date.distantPast
-    public static let duration: TimeInterval = 2.5
+    public static let duration: TimeInterval = 8
     public init() {}
 
     public mutating func update(_ next: [Vehicle], now: Date) {
@@ -68,6 +68,11 @@ public struct VehicleMotion: Equatable, Sendable {
         from = origins.filter { id, _ in next.contains { $0.id == id } }
         vehicles = next
         start = now
+    }
+    public func only(_ kind: TransitKind) -> VehicleMotion {
+        var m = self
+        m.vehicles = vehicles.filter { $0.kind == kind }
+        return m
     }
     public func isMoving(at now: Date) -> Bool { now.timeIntervalSince(start) < Self.duration }
     public func positions(at now: Date) -> [(Vehicle, Coordinate)] {
@@ -148,7 +153,7 @@ public struct NetworkLayer: View, Equatable {
                              CGPoint(x: p.x + q, y: p.y - q - m.height), CGPoint(x: p.x + q, y: p.y + q),
                              CGPoint(x: p.x - q - m.width, y: p.y - q - m.height), CGPoint(x: p.x - q - m.width, y: p.y + q),
                              CGPoint(x: p.x - m.width / 2, y: p.y - g - m.height), CGPoint(x: p.x - m.width / 2, y: p.y + g)]
-                    .map { CGRect(origin: $0, size: m) }.filter { r in !occupied.contains { $0.intersects(r) } }
+                    .map { CGRect(origin: $0, size: m) }.filter { r in CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2).contains(r) && !occupied.contains { $0.intersects(r) } }
                 let clear = spots.first { r in let k = r.insetBy(dx: -lineWidth, dy: -lineWidth * 0.5); return !busy.contains { k.contains($0) } }
                 // A crowded station goes unlabelled rather than printing over the tracks; favourites always show.
                 if let o = (clear ?? (fav ? spots.first : nil))?.origin {
@@ -173,11 +178,36 @@ extension Station {
     }
 }
 
+public enum TrainShape {
+    /// A carriage with a pointed nose, facing up before rotation. Trains with no known direction are round.
+    public static func path(width w: CGFloat, bearing: Double?, at p: CGPoint) -> Path {
+        guard let bearing else { return Path(ellipseIn: CGRect(x: p.x - w * 0.75, y: p.y - w * 0.75, width: w * 1.5, height: w * 1.5)) }
+        let h = w * 1.1, r = w * 0.3
+        var c = Path()
+        c.move(to: CGPoint(x: 0, y: -h - w * 0.35))
+        c.addLine(to: CGPoint(x: w / 2, y: -h * 0.45))
+        c.addLine(to: CGPoint(x: w / 2, y: h - r))
+        c.addQuadCurve(to: CGPoint(x: w / 2 - r, y: h), control: CGPoint(x: w / 2, y: h))
+        c.addLine(to: CGPoint(x: -w / 2 + r, y: h))
+        c.addQuadCurve(to: CGPoint(x: -w / 2, y: h - r), control: CGPoint(x: -w / 2, y: h))
+        c.addLine(to: CGPoint(x: -w / 2, y: -h * 0.45))
+        c.closeSubpath()
+        return c.applying(CGAffineTransform(rotationAngle: bearing * .pi / 180)).applying(CGAffineTransform(translationX: p.x, y: p.y))
+    }
+    static func draw(in ctx: GraphicsContext, at p: CGPoint, bearing: Double?, width w: CGFloat, color: Color, estimated: Bool, background: Color) {
+        let body = path(width: w, bearing: bearing, at: p), glow = w * 1.9
+        ctx.fill(Path(ellipseIn: CGRect(x: p.x - glow, y: p.y - glow, width: glow * 2, height: glow * 2)), with: .color(color.opacity(0.22)))
+        ctx.stroke(body, with: .color(background), style: StrokeStyle(lineWidth: w * 0.75, lineJoin: .round))
+        ctx.stroke(body, with: .color(.white), style: StrokeStyle(lineWidth: w * 0.4, lineJoin: .round))
+        ctx.fill(body, with: .color(estimated ? background : color))
+    }
+}
+
 public struct VehicleLayer: View {
     let motion: VehicleMotion, projection: MapProjection, themeID: ThemeID, lineWidth: CGFloat, fps: Double
     /// `at` freezes the layer for still rendering.
     let at: Date?
-    public init(motion: VehicleMotion, projection: MapProjection, themeID: ThemeID, lineWidth: CGFloat, fps: Double = 15, at: Date? = nil) {
+    public init(motion: VehicleMotion, projection: MapProjection, themeID: ThemeID, lineWidth: CGFloat, fps: Double = 12, at: Date? = nil) {
         self.motion = motion; self.projection = projection; self.themeID = themeID; self.lineWidth = lineWidth; self.fps = fps; self.at = at
     }
     @State private var settled = false
@@ -202,18 +232,11 @@ public struct VehicleLayer: View {
             let b = max(1.1, lineWidth * 0.36)
             for (v, p) in all where v.kind == .bus { buses.addRect(CGRect(x: p.x - b, y: p.y - b, width: b * 2, height: b * 2)) }
             ctx.fill(buses, with: .color(theme.primary.opacity(themeID == .map ? 0.5 : 0.42)))
+            // Trains are drawn as carriages pointing the way they are going, well clear of station-dot size.
             for (v, p) in all where v.kind == .rail {
-                let color = RailLine(rawValue: v.line)?.color ?? theme.primary, r = lineWidth * 1.05
-                func disc(_ r: CGFloat) -> Path { Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)) }
-                ctx.fill(disc(r * 1.9), with: .color(color.opacity(0.28)))
-                if v.source == .circuitEstimate {
-                    // Hollow marker: placed from its track circuit, not a reported coordinate.
-                    ctx.fill(disc(r), with: .color(theme.background))
-                    ctx.stroke(disc(r), with: .color(.white), lineWidth: max(1, r * 0.4))
-                } else {
-                    ctx.fill(disc(r), with: .color(.white))
-                    ctx.fill(disc(r * 0.55), with: .color(color))
-                }
+                let color = RailLine(rawValue: v.line)?.color ?? theme.primary
+                TrainShape.draw(in: ctx, at: p, bearing: v.bearing, width: max(5, lineWidth * 2.1), color: color,
+                                estimated: v.source == .circuitEstimate, background: theme.background)
             }
         }
         .allowsHitTesting(false)

@@ -29,7 +29,8 @@ public struct DemoEngine: Sendable {
                 for r in Self.runs(length: len, speed: Self.railSpeed, headway: headway, phase: phase, now: now) {
                     guard let c = p.path.point(at: reverse ? len - r.distance : r.distance) else { continue }
                     s.vehicles.append(Vehicle(id: "demo-\(pi)\(reverse ? "r" : "f")\(r.id)", kind: .rail, line: p.line.rawValue, coordinate: c,
-                                              destination: name, cars: p.line == .red ? 8 : 6, reportedAt: now, source: .simulated))
+                                              destination: name, cars: p.line == .red ? 8 : 6, reportedAt: now, source: .simulated,
+                                              bearing: network.heading(line: p.line, at: c, destination: end)))
                 }
                 let t = now.timeIntervalSince1970 - phase
                 for (id, d) in zip(p.stationIDs, p.stationDistances) where id != end {

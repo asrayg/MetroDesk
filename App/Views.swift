@@ -151,10 +151,12 @@ final class StationAnnotation: MKPointAnnotation { var favorite = false }
 struct MapPane: View {
     @ObservedObject var model: AppModel
     @State private var showRoutes = false
+    @State private var showBuses = false
     var body: some View {
-        MapKitView(model: model, showRoutes: showRoutes)
+        MapKitView(model: model, showRoutes: showRoutes, showBuses: showBuses)
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Buses", isOn: $showBuses)
                     Toggle("Bus routes", isOn: $showRoutes)
                     Text("\(model.motion.vehicles.filter { $0.kind == .rail }.count) trains, \(model.motion.vehicles.filter { $0.kind == .bus }.count) buses")
                     if model.motion.vehicles.contains(where: { $0.source == .circuitEstimate }) { Text("Hollow markers are estimated from track circuits") }
@@ -168,7 +170,7 @@ struct MapPane: View {
 
 struct MapKitView: NSViewRepresentable {
     @ObservedObject var model: AppModel
-    let showRoutes: Bool
+    let showRoutes: Bool, showBuses: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> MKMapView {
@@ -179,12 +181,14 @@ struct MapKitView: NSViewRepresentable {
         c.pointOfInterestFilter = .excludingAll
         m.preferredConfiguration = c
         m.showsZoomControls = true
-        m.region = MKCoordinateRegion(center: .init(latitude: 38.9, longitude: -77.05), latitudinalMeters: 26_000, longitudinalMeters: 26_000)
+        m.region = MKCoordinateRegion(center: .init(latitude: 38.9, longitude: -77.05), latitudinalMeters: 15_000, longitudinalMeters: 15_000)
+        if let c = model.settings.primary.coordinate { m.setCenter(.init(latitude: c.lat, longitude: c.lon + 0.02), animated: false) }
         return m
     }
     func updateNSView(_ m: MKMapView, context: Context) {
         let k = context.coordinator
         func cl(_ c: Coordinate) -> CLLocationCoordinate2D { .init(latitude: c.lat, longitude: c.lon) }
+        m.showsUserLocation = model.settings.useLocation
         let key = "\(model.network.feedStart)\(model.network.stations.count)\(model.bus.routes.count)\(model.bus.feedStart)\(showRoutes)\(model.settings.favorites.map(\.id))"
         if key != k.key {
             k.key = key
@@ -209,7 +213,7 @@ struct MapKitView: NSViewRepresentable {
                 return a
             })
         }
-        let next = Dictionary(model.motion.vehicles.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let next = Dictionary(model.motion.vehicles.filter { $0.kind == .rail || showBuses }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         m.removeAnnotations(k.vehicles.filter { next[$0.key] == nil }.map(\.value))
         k.vehicles = k.vehicles.filter { next[$0.key] != nil }
         var added: [VehicleAnnotation] = []
@@ -218,7 +222,7 @@ struct MapKitView: NSViewRepresentable {
             ctx.allowsImplicitAnimation = true
             for (id, v) in next {
                 let a = k.vehicles[id] ?? VehicleAnnotation()
-                let redraw = a.vehicle.map { $0.line != v.line || $0.source != v.source } ?? false
+                let redraw = a.vehicle.map { $0.line != v.line || $0.source != v.source || $0.bearing != v.bearing } ?? false
                 if a.vehicle?.coordinate != v.coordinate { a.coordinate = cl(v.coordinate) }
                 a.vehicle = v
                 a.title = v.kind == .rail ? "\(RailLine(rawValue: v.line)?.name ?? v.line) Line" : "Bus \(v.line)"
@@ -250,7 +254,7 @@ struct MapKitView: NSViewRepresentable {
             v.annotation = a
             v.canShowCallout = true
             if let s = a as? StationAnnotation {
-                v.image = dot("station\(s.favorite)", s.favorite ? 12 : 8, .black, s.favorite ? .systemYellow : .white)
+                v.image = dot("station\(s.favorite)", s.favorite ? 12 : 7, .black, s.favorite ? .systemYellow : .white)
                 v.zPriority = .init(rawValue: 400)
             } else if let x = (a as? VehicleAnnotation)?.vehicle { style(v, x) }
             return v
@@ -258,8 +262,33 @@ struct MapKitView: NSViewRepresentable {
         func style(_ view: MKAnnotationView, _ v: Vehicle) {
             if v.kind == .bus { view.image = dot("bus", 6, NSColor.white.withAlphaComponent(0.75), .clear); view.zPriority = .init(rawValue: 300); return }
             let c = NSColor(RailLine(rawValue: v.line)?.color ?? .white)
-            view.image = v.source == .circuitEstimate ? dot("est\(v.line)", 14, .black, c) : dot("rail\(v.line)", 14, c, .white)
+            view.image = train(v, c)
             view.zPriority = .init(rawValue: 900)
+        }
+        /// Line-coloured disc with the line code, and a nose showing which way the train is heading.
+        private func train(_ v: Vehicle, _ color: NSColor) -> NSImage {
+            let turn = v.bearing.map { Int(($0 / 15).rounded()) * 15 % 360 }, estimated = v.source == .circuitEstimate
+            let key = "train\(v.line)\(turn.map(String.init) ?? "-")\(estimated)"
+            if let i = images[key] { return i }
+            let i = NSImage(size: NSSize(width: 38, height: 38), flipped: false) { r in
+                let mid = NSPoint(x: r.midX, y: r.midY), body = NSBezierPath(ovalIn: NSRect(x: mid.x - 11, y: mid.y - 11, width: 22, height: 22))
+                if let turn {
+                    let nose = NSBezierPath()
+                    nose.move(to: NSPoint(x: 0, y: 18)); nose.line(to: NSPoint(x: 7.5, y: 8)); nose.line(to: NSPoint(x: -7.5, y: 8)); nose.close()
+                    var t = AffineTransform(translationByX: mid.x, byY: mid.y)
+                    t.rotate(byDegrees: -CGFloat(turn))
+                    nose.transform(using: t)
+                    NSColor.white.setFill(); nose.fill()
+                }
+                (estimated ? NSColor.black : color).setFill(); body.fill()
+                (estimated ? color : NSColor.white).setStroke(); body.lineWidth = 2; body.stroke()
+                let text = NSAttributedString(string: v.line, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .heavy), .foregroundColor: estimated ? color : NSColor.black])
+                let s = text.size()
+                text.draw(at: NSPoint(x: mid.x - s.width / 2, y: mid.y - s.height / 2))
+                return true
+            }
+            images[key] = i
+            return i
         }
         private func dot(_ key: String, _ size: CGFloat, _ fill: NSColor, _ stroke: NSColor) -> NSImage {
             if let i = images[key] { return i }
@@ -351,7 +380,7 @@ struct NearbySection: View {
     var body: some View {
         GroupBox("Nearby") {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("Use my location", isOn: $model.settings.useLocation)
+                Toggle("Use my location (Apple Maps works out walking times)", isOn: $model.settings.useLocation)
                 HStack {
                     TextField("Or enter an address (looked up with Apple Maps)", text: $address).textFieldStyle(.roundedBorder).onSubmit(find)
                     Button("Set", action: find).disabled(address.isEmpty)
@@ -550,6 +579,12 @@ struct CompactDashboard: View {
                         .font(.transit(12)).foregroundStyle(theme.secondary)
                 }
                 ForEach(list.prefix(6)) { DepartureRow($0, now: t.date, size: 16, theme: theme, width: 328) }
+                if let walks = model.snapshot.walks, !walks.isEmpty {
+                    Divider()
+                    NearbyStrip(walks: Array(walks.filter { $0.isWalkable || $0.stop.id == stop.id }.prefix(4)), snapshot: model.snapshot, now: t.date, theme: theme, size: 12)
+                } else if model.here == nil, !model.settings.useLocation {
+                    Button("Turn on location for walking times") { model.settings.useLocation = true }.controlSize(.small)
+                }
                 if let c = CommutePlanner.next(model.commuteOptions(at: t.date)), let o = model.origin {
                     Divider()
                     Text(c.state == .leaveNow ? "Leave \(o.name) now for \(c.departure.destination)" : "Leave \(o.name) at \(c.leaveAt.formatted(date: .omitted, time: .shortened)) for \(c.departure.destination)")
@@ -636,6 +671,22 @@ struct SettingsPane: View {
                         get: { !model.settings.wallpaper.excludedDisplays.contains(s.uuid) },
                         set: { if $0 { model.settings.wallpaper.excludedDisplays.remove(s.uuid) } else { model.settings.wallpaper.excludedDisplays.insert(s.uuid) } }))
                 }
+            }
+            Section("Desktop widgets") {
+                ForEach($model.settings.desktopWidgets) { $w in
+                    HStack {
+                        Picker("Size", selection: $w.size) { ForEach(DesktopWidget.Size.allCases, id: \.self) { Text($0.name).tag($0) } }.labelsHidden().fixedSize()
+                        Picker("Station", selection: $w.stop) {
+                            Text("Nearest station").tag(StopRef?.none)
+                            ForEach(model.settings.favorites) { Text($0.name).tag(Optional($0)) }
+                            if let s = w.stop, !model.isFavorite(s) { Text(s.name).tag(Optional(s)) }
+                        }.labelsHidden()
+                        Spacer()
+                        Button("Remove") { model.settings.desktopWidgets.removeAll { $0.id == w.id } }
+                    }
+                }
+                Button("Add desktop widget") { model.settings.desktopWidgets.append(DesktopWidget(size: .medium, stop: model.settings.primary)) }
+                Text("Drag one to move it. Right-click for size and station. These work on macOS 13 and later.").font(.caption).foregroundStyle(.secondary)
             }
             Section("System") {
                 Toggle("Open at login", isOn: Binding(get: { launch }, set: { on in
