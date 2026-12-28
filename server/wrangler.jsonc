@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "metrodesk-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-05-28",
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Relay"] }]
+  // The WMATA key is a secret, never a var:  wrangler secret put WMATA_KEY
+}

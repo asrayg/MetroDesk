@@ -51,18 +51,35 @@ struct WallpaperRoot: View {
     @ObservedObject var model: AppModel
     @StateObject private var backdrop = Backdrop()
     let size: CGSize, safe: EdgeInsets
+    var onStops: ([StopRef: CGRect]) -> Void = { _ in }
     var body: some View {
         let proj = WallpaperScene.projection(size: size, safe: safe, settings: model.settings, network: model.network)
-        WallpaperScene(.init(snapshot: model.snapshot, motion: model.motion, network: model.network, busRoutes: model.bus.routes, settings: model.settings,
-                             commute: CommutePlanner.next(model.commuteOptions(at: Date())), backdrop: backdrop.image, safe: safe), size: size)
+        WallpaperScene(input, size: size)
+            .overlay(alignment: .topLeading) { card(proj) }
             .overlay(alignment: .bottomTrailing) {
                 if backdrop.image != nil {
                     Text("Base map: Apple Maps").font(.system(size: 9)).foregroundStyle(.white.opacity(0.5)).padding(4).background(.black.opacity(0.6)).padding(6).padding(.bottom, safe.bottom)
                 }
             }
+            .onPreferenceChange(StopFrames.self) { onStops($0) }
             .onAppear { backdrop.update(theme: model.settings.theme, projection: proj) }
             .onChange(of: proj) { backdrop.update(theme: model.settings.theme, projection: $0) }
             .onChange(of: model.settings.theme) { backdrop.update(theme: $0, projection: proj) }
+    }
+    private var input: WallpaperScene.Input {
+        var i = WallpaperScene.Input(snapshot: model.snapshot, motion: model.motion, network: model.network, busRoutes: model.bus.routes, settings: model.settings,
+                                     commute: CommutePlanner.next(model.commuteOptions(at: Date())), backdrop: backdrop.image, safe: safe)
+        i.focus = model.focusStop
+        i.selectedTrain = model.wallpaperTrain
+        return i
+    }
+    /// Beside the clicked train, kept on screen.
+    @ViewBuilder private func card(_ proj: MapProjection) -> some View {
+        if let id = model.wallpaperTrain, let v = model.motion.vehicles.first(where: { $0.id == id }) {
+            let p = proj.point(v.coordinate), w: CGFloat = 340, h: CGFloat = 210
+            TrainCard(model: model, id: id).id(id)
+                .offset(x: p.x + 30 + w > size.width ? p.x - 30 - w : p.x + 30, y: min(max(p.y - h / 2, safe.top + 10), size.height - safe.bottom - h - 10))
+        }
     }
 }
 
@@ -70,6 +87,9 @@ struct WallpaperRoot: View {
 final class WallpaperController {
     private let model: AppModel
     private var windows: [String: NSWindow] = [:]
+    private var stops: [String: [StopRef: CGRect]] = [:]
+    private var clicks: Any?
+    private var dismiss: Task<Void, Never>?
     private var bag: Set<AnyCancellable> = []
     private var signature = ""
     private var stillTask: Task<Void, Never>?
@@ -87,6 +107,49 @@ final class WallpaperController {
         }.store(in: &bag)
     }
 
+    /// Finder's desktop is above the wallpaper and receives the clicks, so watch for ones that land on empty desktop.
+    /// Finder still gets them too. macOS allows observing mouse clicks without extra permission.
+    private func watchClicks() {
+        guard clicks == nil else { return }
+        clicks = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+            let at = NSEvent.mouseLocation
+            Task { @MainActor in self?.click(at) }
+        }
+    }
+    private func click(_ at: NSPoint) {
+        let top = NSWindow.windowNumber(at: at, belowWindowWithWindowNumber: 0)
+        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(max(0, top))) as? [[String: Any]])?.first,
+              let layer = info[kCGWindowLayer as String] as? Int, layer <= Int(CGWindowLevelForKey(.desktopIconWindow)),
+              let (id, win) = windows.first(where: { $0.value.frame.contains(at) }) else { return }
+        hit(CGPoint(x: at.x - win.frame.minX, y: win.frame.maxY - at.y), id, win)
+    }
+    private func hit(_ p: CGPoint, _ id: String, _ win: NSWindow) {
+        if let s = stops[id]?.first(where: { $0.value.insetBy(dx: -8, dy: -4).contains(p) })?.key {
+            model.focusStop = model.isFavorite(s) ? nil : s
+            return
+        }
+        guard let screen = NSScreen.screens.first(where: { $0.uuid == id }) else { return }
+        let proj = WallpaperScene.projection(size: win.frame.size, safe: screen.safeInsets, settings: model.settings, network: model.network)
+        model.wallpaperTrain = model.motion.train(at: p, projection: proj, now: Date())?.id
+        dismiss?.cancel()
+        guard model.wallpaperTrain != nil else { return }
+        dismiss = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000_000)
+            if !Task.isCancelled { self?.model.wallpaperTrain = nil }
+        }
+    }
+
+    #if DEBUG
+    /// Clicks the first nearby stop and the train nearest the map's centre, for checking without moving the pointer.
+    func simulateClicks() {
+        guard let (id, win) = windows.first, let screen = NSScreen.screens.first(where: { $0.uuid == id }) else { return }
+        if let r = stops[id]?.values.min(by: { $0.minY < $1.minY }) { hit(CGPoint(x: r.midX, y: r.midY), id, win) }
+        let proj = WallpaperScene.projection(size: win.frame.size, safe: screen.safeInsets, settings: model.settings, network: model.network)
+        if let v = model.motion.vehicles.first(where: { $0.line == "OR" }) { hit(proj.point(v.coordinate), id, win) }
+        NSLog("%@", "clicks: \(["focus": model.focusStop?.name ?? "-", "train": model.wallpaperTrain ?? "-"])")
+        print("stops:", stops[id]?.keys.map(\.name) ?? [], "focus:", model.focusStop?.name ?? "-", "train:", model.wallpaperTrain ?? "-")
+    }
+    #endif
     private func reportVisibility() {
         model.setVisible("wallpaper", windows.values.contains { $0.occlusionState.contains(.visible) } || stillTask != nil)
     }
@@ -130,16 +193,20 @@ final class WallpaperController {
             win.backgroundColor = .black
             win.animationBehavior = .none
             win.title = "MetroDesk Wallpaper"
-            win.contentView = NSHostingView(rootView: WallpaperRoot(model: model, size: s.frame.size, safe: s.safeInsets).ignoresSafeArea())
+            win.contentView = NSHostingView(rootView: WallpaperRoot(model: model, size: s.frame.size, safe: s.safeInsets) { [weak self, id = s.uuid] in self?.stops[id] = $0 }.ignoresSafeArea())
             win.setFrame(s.frame, display: true)
             win.orderFrontRegardless()
             windows[s.uuid] = win
         }
+        watchClicks()
     }
     private func hideLive() {
         windows.values.forEach { $0.orderOut(nil); $0.close() }
         windows = [:]
+        stops = [:]
         signature = ""
+        if let clicks { NSEvent.removeMonitor(clicks) }
+        clicks = nil
     }
 
     // MARK: Rendered picture fallback

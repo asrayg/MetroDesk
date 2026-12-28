@@ -67,10 +67,12 @@ public enum WMATADate {
 public final class WMATAClient: Sendable {
     public static let base = URL(string: "https://api.wmata.com/")!
     private let key: @Sendable () -> String?
+    /// When set, requests go to MetroDesk's relay, which holds the key. No key is sent from the Mac.
+    private let server: URL?
     private let session: URLSession
     public let budget: RequestBudget
 
-    public init(session: URLSession? = nil, budget: RequestBudget = RequestBudget(), key: @escaping @Sendable () -> String?) {
+    public init(session: URLSession? = nil, budget: RequestBudget = RequestBudget(), server: URL? = nil, key: @escaping @Sendable () -> String?) {
         if let session { self.session = session } else {
             let c = URLSessionConfiguration.ephemeral
             c.timeoutIntervalForRequest = 20
@@ -78,14 +80,14 @@ public final class WMATAClient: Sendable {
             c.httpAdditionalHeaders = ["User-Agent": "MetroDesk/1.0 (macOS)"]
             self.session = URLSession(configuration: c, delegate: WMATATrust(), delegateQueue: nil)
         }
-        self.budget = budget; self.key = key
+        self.budget = budget; self.key = key; self.server = server
     }
 
     func request(_ path: String, _ query: [String: String] = [:], key: String) -> URLRequest {
-        var c = URLComponents(url: Self.base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        var c = URLComponents(url: (server ?? Self.base).appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
         var r = URLRequest(url: c.url!)
-        r.setValue(key, forHTTPHeaderField: "api_key") // header, never the URL, so it stays out of logs
+        if server == nil { r.setValue(key, forHTTPHeaderField: "api_key") } // header, never the URL, so it stays out of logs
         return r
     }
 
@@ -119,8 +121,13 @@ public final class WMATAClient: Sendable {
         }
     }
 
-    public func data(_ path: String, _ query: [String: String] = [:]) async throws -> Data {
+    private func credential() throws -> String {
+        if server != nil { return "" }
         guard let k = key(), !k.isEmpty else { throw WMATAError.missingKey }
+        return k
+    }
+    public func data(_ path: String, _ query: [String: String] = [:]) async throws -> Data {
+        let k = try credential()
         return try await send(request(path, query, key: k)).0
     }
     func json<T: Decodable>(_ type: T.Type, _ path: String, _ query: [String: String] = [:]) async throws -> T {
@@ -171,7 +178,7 @@ public final class WMATAClient: Sendable {
 
     /// Conditional GTFS download; nil means the cached copy (by ETag) is still current.
     public func gtfs(_ name: String, etag: String?) async throws -> (data: Data, etag: String?)? {
-        guard let k = key(), !k.isEmpty else { throw WMATAError.missingKey }
+        let k = try credential()
         var r = request("gtfs/\(name)", key: k)
         r.timeoutInterval = 120
         if let etag { r.setValue(etag, forHTTPHeaderField: "If-None-Match") }

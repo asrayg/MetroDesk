@@ -57,8 +57,14 @@ public struct FreshnessLabel: View {
 }
 
 public struct AlertRow: View {
-    let a: ServiceAlert, theme: Theme, size: CGFloat, lines: Int
-    public init(_ a: ServiceAlert, theme: Theme, size: CGFloat, lines: Int = 2) { self.a = a; self.theme = theme; self.size = size; self.lines = lines }
+    let a: ServiceAlert, theme: Theme, size: CGFloat, lines: Int?
+    /// Shows the whole alert unless `lines` caps it.
+    public init(_ a: ServiceAlert, theme: Theme, size: CGFloat, lines: Int? = nil) { self.a = a; self.theme = theme; self.size = size; self.lines = lines }
+    /// Approximate full height, so layouts can make room before drawing. The font is monospaced.
+    static func height(_ a: ServiceAlert, size: CGFloat, width: CGFloat) -> CGFloat {
+        let perLine = max(10, width / (size * 0.88 * 0.62) - 4)
+        return size * 1.45 + (CGFloat(a.detail.count) / perLine).rounded(.up) * size * 1.08
+    }
     public var body: some View {
         VStack(alignment: .leading, spacing: size * 0.25) {
             HStack(spacing: size * 0.4) {
@@ -66,6 +72,7 @@ public struct AlertRow: View {
                 Text(a.title).font(.transit(size, .semibold)).foregroundStyle(theme.primary).lineLimit(1)
             }
             Text(a.detail).font(.transit(size * 0.88, .regular)).foregroundStyle(theme.secondary).lineLimit(lines)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -79,6 +86,9 @@ public struct WallpaperScene: View {
         public var settings: AppSettings, commute: CommuteOption?, backdrop: CGImage?
         /// Screen space covered by the menu bar and Dock.
         public var safe: EdgeInsets, stillDate: Date?
+        /// A nearby station the user clicked, shown in place of the first favorite station.
+        public var focus: StopRef?
+        public var selectedTrain: String?
         public init(snapshot: TransitSnapshot, motion: VehicleMotion, network: TransitNetwork, busRoutes: [BusRoute], settings: AppSettings,
                     commute: CommuteOption? = nil, backdrop: CGImage? = nil, safe: EdgeInsets = EdgeInsets(), stillDate: Date? = nil) {
             self.snapshot = snapshot; self.motion = motion; self.network = network; self.busRoutes = busRoutes; self.settings = settings
@@ -113,7 +123,7 @@ public struct WallpaperScene: View {
             NetworkLayer(network: input.network, busRoutes: s.wallpaper.showBusRoutes ? input.busRoutes : [], projection: proj, themeID: s.theme,
                          favorites: Set(s.favorites.filter { $0.kind == .rail }.map(\.stopID)), lineWidth: lw, labels: true,
                          fillsBackground: false).equatable()
-            VehicleLayer(motion: shown, projection: proj, themeID: s.theme, lineWidth: lw, at: input.stillDate)
+            VehicleLayer(motion: shown, projection: proj, themeID: s.theme, lineWidth: lw, at: input.stillDate, selected: input.selectedTrain)
             LinearGradient(stops: [.init(color: theme.background, location: 0), .init(color: theme.background, location: (w + m * 1.2) / (w + m * 2.2)),
                                    .init(color: theme.background.opacity(0), location: 1)], startPoint: .leading, endPoint: .trailing)
                 .frame(width: w + m * 2.2)
@@ -135,12 +145,34 @@ public struct WallpaperScene: View {
 
     private var shown: VehicleMotion { input.motion }
 
+    private func boards(_ now: Date) -> [StopBoard] {
+        var stops = input.settings.favorites
+        if let f = input.focus, !stops.contains(where: { $0.id == f.id }) {
+            if let i = stops.firstIndex(where: { $0.kind == .rail }) { stops[i] = f } else { stops.insert(f, at: 0) }
+        }
+        return stops.compactMap { s in
+            input.snapshot.boards[s.id] ?? (s.id == input.focus?.id ? StopBoard(stop: s, departures: [], fetchedAt: now) : nil)
+        }
+    }
+    private func alertList(_ all: [ServiceAlert], _ n: Int, _ theme: Theme, _ unit: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: unit * 0.8) {
+            ForEach(all.prefix(n)) { AlertRow($0, theme: theme, size: unit * 0.88) }
+            if all.count > n {
+                Text("\(all.count - n) more alert\(all.count - n == 1 ? "" : "s") in MetroDesk").font(.transit(unit * 0.75)).foregroundStyle(theme.secondary)
+            }
+        }
+    }
+
     @ViewBuilder private func panel(_ now: Date, _ theme: Theme, _ w: CGFloat, _ m: CGFloat) -> some View {
         let s = input.settings, unit = w / 26
         let room = size.height - input.safe.top - input.safe.bottom - m * 2
         let rowHeight = unit * 1.95
-        let boards = s.favorites.compactMap { input.snapshot.boards[$0.id] }
-        let alertRoom = s.wallpaper.showAlerts ? unit * 9 : 0
+        let boards = self.boards(now)
+        let lines = Set(boards.flatMap { $0.departures.map(\.line) })
+        let relevant = input.snapshot.alerts(relevantTo: lines)
+        let alerts = s.wallpaper.showAlerts ? relevant + input.snapshot.alerts.filter { $0.category == .rail && !relevant.contains($0) } : []
+        let nearbyRoom = input.snapshot.walks == nil ? 0 : unit * 4
+        let alertRoom = nearbyRoom + alerts.prefix(2).reduce(0) { $0 + AlertRow.height($1, size: unit * 0.88, width: w) + unit }
         let perBoard = max(2, min(6, Int((room - unit * 9 - alertRoom) / CGFloat(max(1, min(boards.count, 3))) / rowHeight) - 2))
         VStack(alignment: .leading, spacing: unit * 1.3) {
             VStack(alignment: .leading, spacing: unit * 0.5) {
@@ -169,16 +201,18 @@ public struct WallpaperScene: View {
                     ForEach(list) { DepartureRow($0, now: now, size: unit * 1.3, theme: theme, width: w) }
                 }
             }
-            let others = (input.snapshot.walks ?? []).filter { w in w.stop.kind == .rail && w.isWalkable && !boards.contains { $0.stop.id == w.stop.id } }
+            let nearby = (input.snapshot.walks ?? []).filter { w in w.stop.kind == .rail && w.isWalkable && !boards.contains { $0.stop.id == w.stop.id } }
+            let home = Set(s.favorites.map(\.id))
+            let others = nearby.filter { home.contains($0.stop.id) } + nearby.filter { !home.contains($0.stop.id) }
             if !others.isEmpty { NearbyStrip(walks: Array(others.prefix(2)), snapshot: input.snapshot, now: now, theme: theme, size: unit * 0.9) }
             if boards.isEmpty { Text("Waiting for arrivals").font(.transit(unit)).foregroundStyle(theme.secondary) }
             Spacer(minLength: 0)
             if s.wallpaper.showAlerts {
-                let lines = Set(boards.flatMap { $0.departures.map(\.line) })
-                let relevant = input.snapshot.alerts(relevantTo: lines)
-                let rest = input.snapshot.alerts.filter { $0.category == .rail && !relevant.contains($0) }
-                VStack(alignment: .leading, spacing: unit * 0.8) {
-                    ForEach((relevant + rest).prefix(2)) { AlertRow($0, theme: theme, size: unit * 0.88, lines: 3) }
+                // Whole alerts only: show fewer when space is short, and say how many are left out.
+                ViewThatFits(in: .vertical) {
+                    alertList(alerts, 2, theme, unit)
+                    alertList(alerts, 1, theme, unit)
+                    alertList(alerts, 0, theme, unit)
                 }
             }
             if !input.snapshot.isDemo, input.snapshot.freshness(.trains, now: now).isStale {

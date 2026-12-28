@@ -74,6 +74,12 @@ public struct VehicleMotion: Equatable, Sendable {
         m.vehicles = vehicles.filter { $0.kind == kind }
         return m
     }
+    /// The train drawn closest to `point`, if one is within reach of a click.
+    public func train(at point: CGPoint, projection: MapProjection, now: Date, reach: CGFloat = 20) -> Vehicle? {
+        positions(at: now).filter { $0.0.kind == .rail }
+            .map { v, c in let p = projection.point(c); return (v, hypot(p.x - point.x, p.y - point.y)) }
+            .filter { $0.1 <= reach }.min { $0.1 < $1.1 }?.0
+    }
     public func isMoving(at now: Date) -> Bool { now.timeIntervalSince(start) < Self.duration }
     public func positions(at now: Date) -> [(Vehicle, Coordinate)] {
         let t = min(1, max(0, now.timeIntervalSince(start) / Self.duration)), e = t * t * (3 - 2 * t)
@@ -207,7 +213,9 @@ public struct VehicleLayer: View {
     let motion: VehicleMotion, projection: MapProjection, themeID: ThemeID, lineWidth: CGFloat, fps: Double
     /// `at` freezes the layer for still rendering.
     let at: Date?
-    public init(motion: VehicleMotion, projection: MapProjection, themeID: ThemeID, lineWidth: CGFloat, fps: Double = 12, at: Date? = nil) {
+    let selected: String?
+    public init(motion: VehicleMotion, projection: MapProjection, themeID: ThemeID, lineWidth: CGFloat, fps: Double = 12, at: Date? = nil, selected: String? = nil) {
+        self.selected = selected
         self.motion = motion; self.projection = projection; self.themeID = themeID; self.lineWidth = lineWidth; self.fps = fps; self.at = at
     }
     @State private var settled = false
@@ -234,6 +242,10 @@ public struct VehicleLayer: View {
             ctx.fill(buses, with: .color(theme.primary.opacity(themeID == .map ? 0.5 : 0.42)))
             // Trains are drawn as carriages pointing the way they are going, well clear of station-dot size.
             for (v, p) in all where v.kind == .rail {
+                if v.id == selected {
+                    let r = max(5, lineWidth * 2.1) * 2.3
+                    ctx.stroke(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(theme.accent), lineWidth: 2.5)
+                }
                 let color = RailLine(rawValue: v.line)?.color ?? theme.primary
                 TrainShape.draw(in: ctx, at: p, bearing: v.bearing, width: max(5, lineWidth * 2.1), color: color,
                                 estimated: v.source == .circuitEstimate, background: theme.background)

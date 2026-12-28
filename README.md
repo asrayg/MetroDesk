@@ -8,7 +8,11 @@ Images in this README show demo mode, which is simulated and labelled as such.
 
 ## Install
 
-You need Xcode 15.2 or later. No Apple Developer account is required.
+**Download:** get the `.dmg` or `.zip` from [Releases](https://github.com/asrayg/MetroDesk/releases/latest) and move MetroDesk to Applications. It needs a Mac with macOS 13 or later, Apple silicon or Intel. There is no Windows or Linux version.
+
+The download isn't notarized by Apple yet, so macOS blocks it the first time. On macOS 13 and 14, right-click the app and choose **Open**. On macOS 15 and later, try to open it once, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
+
+**Build it yourself:** you need Xcode 15.2 or later. No Apple Developer account is required.
 
 ```sh
 scripts/install.sh
@@ -26,9 +30,10 @@ System widgets need macOS 14 because per-widget configuration uses App Intents. 
 
 ## What it does
 
-- **Wallpaper:** all six lines, trains, buses, favorite stations, clock and alerts, on every display. It sits behind desktop icons and ignores clicks. *Rendered picture* mode is a fallback that updates your actual desktop picture once a minute, and puts the old one back when you turn it off or quit.
+- **Wallpaper:** all six lines, trains, buses, favorite stations, clock and alerts, on every display. It sits behind desktop icons. Click a train to see how far away it is, or a nearby station to see its trains. *Rendered picture* mode is a fallback that updates your actual desktop picture once a minute, and puts the old one back when you turn it off or quit.
 - **Widgets:** small (next three), medium (both directions with train length) and large (map, departures, alert). Each has its own stop, direction and theme.
 - **Walking times:** how long it takes to walk to your station and others nearby, using Apple Maps directions, with a "Leave in 4 min" countdown. Trains you can't reach in time are dimmed. A `~` marks a straight-line estimate, used when directions aren't available.
+- **Train distance:** click a train on any map for its distance along the track, stops away and WMATA's predicted arrival at your stations.
 - **Menu bar:** next arrival, with a compact dashboard on click.
 - **Commute:** saved places, walking time, buffer, "leave at" times and optional reminders. Trains that don't reach your destination are filtered out.
 - **Themes:** Departure Board, Metro Map and Minimal.
@@ -105,3 +110,9 @@ Debug builds also read `METRODESK_KEY` and `METRODESK_HOME`, for testing without
 ---
 
 Transit data provided by WMATA, as is and as available. MetroDesk is an independent project, not affiliated with or endorsed by WMATA. Predictions can be wrong or late.
+
+## Live data without a personal key
+
+`server/` is a small Cloudflare Worker that holds one WMATA key and shares each answer among all users, so requests to WMATA don't grow with the number of people using the app. Deploy it with `wrangler deploy`, add the key with `wrangler secret put WMATA_KEY`, then build with `METRODESK_SERVER=<host>`. `scripts/archive-appstore.sh` builds the sandboxed Mac App Store version this way.
+
+See [PRIVACY.md](PRIVACY.md).

@@ -53,6 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
         wallpaper = WallpaperController(model: model)
         widgets = DesktopWidgetController(model: model)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["METRODESK_CLICK"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self] in self?.wallpaper?.simulateClicks() }
+        }
+        #endif
         model.openPane = { [weak self] in self?.showWindow($0) }
         model.start()
         model.$snapshot.combineLatest(model.$settings).receive(on: RunLoop.main).sink { [weak self] _ in self?.updateStatus() }.store(in: &bag)
@@ -106,13 +111,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func showWindow(_ pane: Pane) {
         popover.performClose(nil)
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 700), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 462), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.title = "MetroDesk"
-            w.minSize = NSSize(width: 820, height: 560)
+            w.minSize = NSSize(width: 720, height: 460)
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.center()
-            w.setFrameAutosaveName("dashboard")
+            w.setFrameAutosaveName("dashboard-2")
             window = w
         }
         window?.contentView = NSHostingView(rootView: RootView(model: model, pane: pane))

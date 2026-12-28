@@ -149,12 +149,26 @@ final class LinePolyline: MKPolyline { var line: RailLine? }
 final class VehicleAnnotation: MKPointAnnotation { var vehicle: Vehicle? }
 final class StationAnnotation: MKPointAnnotation { var favorite = false }
 
+private extension MapPane {
+    /// Opens a card without a click, for debug captures.
+    var debugTrain: String? {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["METRODESK_CLICK"] != nil { return model.motion.vehicles.first { $0.kind == .rail && $0.line == "SV" }?.id }
+        #endif
+        return nil
+    }
+}
+
 struct MapPane: View {
     @ObservedObject var model: AppModel
     @State private var showRoutes = false
     @State private var showBuses = false
+    @State private var selected: String?
     var body: some View {
-        MapKitView(model: model, showRoutes: showRoutes, showBuses: showBuses)
+        MapKitView(model: model, showRoutes: showRoutes, showBuses: showBuses, selected: $selected)
+            .overlay(alignment: .bottomLeading) {
+                if let id = selected ?? debugTrain { TrainCard(model: model, id: id) { selected = nil }.id(id).padding(14).padding(.bottom, 18) }
+            }
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("Buses", isOn: $showBuses)
@@ -169,9 +183,84 @@ struct MapPane: View {
     }
 }
 
+/// How far the clicked train is from the user's station.
+struct TrainCard: View {
+    @ObservedObject var model: AppModel
+    let id: String
+    /// nil on the wallpaper, where clicking elsewhere dismisses the card.
+    var close: (() -> Void)?
+    @State private var updates: [GTFSRealtime.TripUpdate] = []
+
+    private var stations: [Station] {
+        var seen: Set<String> = []
+        let near = (model.snapshot.walks ?? []).filter { $0.stop.kind == .rail && $0.isWalkable }.map(\.stop)
+        return (model.settings.favorites.filter { $0.kind == .rail } + near).compactMap { model.network.station(code: $0.stopID) }.filter { seen.insert($0.id).inserted }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let v = model.motion.vehicles.first(where: { $0.id == id }) {
+                let line = RailLine(rawValue: v.line)
+                HStack(spacing: 8) {
+                    Circle().fill(line?.color ?? .white).frame(width: 12, height: 12)
+                    Text("\(line?.name ?? v.line) Line" + (v.destination.map { " to \($0)" } ?? "")).font(.headline)
+                    Spacer()
+                    if let close { Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Close") }
+                }
+                TimelineView(.periodic(from: .now, by: 5)) { t in
+                    VStack(alignment: .leading, spacing: 8) {
+                        let all = stations.map { ($0, model.network.distance(of: v, to: $0, updates: updates, now: t.date)) }
+                        let served = all.filter { $0.1.status != .notServed }
+                        ForEach(served.isEmpty ? all.prefix(1) : served.prefix(3), id: \.0.id) { row($0.0, $0.1, t.date) }
+                        Text(footer(v, t.date)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                HStack { Text("This train is no longer being reported."); Spacer(); if let close { Button("Close", action: close) } }
+            }
+        }
+        .padding(14).frame(width: 340).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .task {
+            while !Task.isCancelled {
+                let u = await model.tripUpdates()
+                if Task.isCancelled { return }
+                if !u.isEmpty { updates = u }
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
+    }
+    private func row(_ s: Station, _ d: TrainDistance, _ now: Date) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.name).fontWeight(.semibold)
+                Text(detail(d)).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let a = d.arrival, d.status != .passed, d.status != .atStation {
+                let m = Int(a.timeIntervalSince(now) / 60)
+                Text(m < 1 ? "Under 1 min" : "\(m) min").font(.title3.weight(.bold)).monospacedDigit()
+            }
+        }.accessibilityElement(children: .combine)
+    }
+    private func detail(_ d: TrainDistance) -> String {
+        switch d.status {
+        case .approaching(let m, let n): "\(TrainDistance.miles(m)) away, " + (n <= 1 ? "next stop" : "\(n) stops")
+        case .atStation: "At the station now"
+        case .passed: "Not ahead on this train's route"
+        case .notServed: "This line doesn't stop here"
+        case .unknown: "Distance unknown"
+        }
+    }
+    private func footer(_ v: Vehicle, _ now: Date) -> String {
+        [v.cars.map { "\($0) cars" }, model.here.map { "\(TrainDistance.miles($0.distance(to: v.coordinate))) from you in a straight line" },
+         v.source == .simulated ? "simulated" : v.source == .circuitEstimate ? "position estimated from track circuit" : "position from \(max(0, Int(now.timeIntervalSince(v.reportedAt)))) s ago"]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
 struct MapKitView: NSViewRepresentable {
     @ObservedObject var model: AppModel
     let showRoutes: Bool, showBuses: Bool
+    @Binding var selected: String?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> MKMapView {
@@ -188,6 +277,8 @@ struct MapKitView: NSViewRepresentable {
     }
     func updateNSView(_ m: MKMapView, context: Context) {
         let k = context.coordinator
+        k.select = { selected = $0 }
+        if selected == nil, let a = m.selectedAnnotations.first as? VehicleAnnotation, a.vehicle?.kind == .rail { m.deselectAnnotation(a, animated: true) }
         func cl(_ c: Coordinate) -> CLLocationCoordinate2D { .init(latitude: c.lat, longitude: c.lon) }
         m.showsUserLocation = model.settings.useLocation
         let key = "\(model.network.feedStart)\(model.network.stations.count)\(model.bus.routes.count)\(model.bus.feedStart)\(showRoutes)\(model.settings.favorites.map(\.id))"
@@ -239,6 +330,19 @@ struct MapKitView: NSViewRepresentable {
     final class Coordinator: NSObject, MKMapViewDelegate {
         var key = "", vehicles: [String: VehicleAnnotation] = [:]
         private var images: [String: NSImage] = [:]
+        var select: (String?) -> Void = { _ in }
+
+        func mapView(_ m: MKMapView, didSelect view: MKAnnotationView) {
+            guard let v = (view.annotation as? VehicleAnnotation)?.vehicle, v.kind == .rail else { return }
+            view.zPriority = .max
+            DispatchQueue.main.async { self.select(v.id) }
+        }
+        func mapView(_ m: MKMapView, didDeselect view: MKAnnotationView) {
+            guard let v = (view.annotation as? VehicleAnnotation)?.vehicle, v.kind == .rail else { return }
+            view.zPriority = .init(rawValue: 900)
+            // Picking another train sends deselect then select, so the later call wins.
+            DispatchQueue.main.async { self.select(nil) }
+        }
 
         func mapView(_ m: MKMapView, rendererFor o: MKOverlay) -> MKOverlayRenderer {
             let r = MKPolylineRenderer(overlay: o)
@@ -253,7 +357,7 @@ struct MapKitView: NSViewRepresentable {
             guard a is StationAnnotation || a is VehicleAnnotation else { return nil }
             let v = m.dequeueReusableAnnotationView(withIdentifier: id) ?? MKAnnotationView(annotation: a, reuseIdentifier: id)
             v.annotation = a
-            v.canShowCallout = true
+            v.canShowCallout = (a as? VehicleAnnotation)?.vehicle?.kind != .rail // trains open the card instead
             if let s = a as? StationAnnotation {
                 v.image = dot("station\(s.favorite)", s.favorite ? 12 : 7, .black, s.favorite ? .systemYellow : .white)
                 v.zPriority = .init(rawValue: 400)
@@ -561,15 +665,16 @@ struct AddPlace: View {
 struct CompactDashboard: View {
     @ObservedObject var model: AppModel
     let openWindow: (Pane) -> Void
-    @State private var selected: String?
+    @State private var picked: StopRef?
     var body: some View {
         let theme = Theme.of(model.settings.theme)
-        let stop = model.settings.favorites.first { $0.id == selected } ?? model.settings.primary
+        let stop = picked ?? model.settings.primary
         TimelineView(.periodic(from: .now, by: 5)) { t in
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Picker("Station", selection: Binding(get: { stop.id }, set: { selected = $0 })) {
-                        ForEach(model.settings.favorites) { Text($0.name).tag($0.id) }
+                    Picker("Station", selection: Binding(get: { stop }, set: { picked = $0 })) {
+                        ForEach(model.settings.favorites) { Text($0.name).tag($0) }
+                        if !model.isFavorite(stop) { Text(stop.name).tag(stop) }
                     }.labelsHidden().fixedSize()
                     Spacer()
                     FreshnessLabel(snapshot: model.snapshot, freshness: model.snapshot.boardFreshness(stop, now: t.date), theme: theme, size: 10)
@@ -583,6 +688,7 @@ struct CompactDashboard: View {
                 if let walks = model.snapshot.walks, !walks.isEmpty {
                     Divider()
                     NearbyStrip(walks: Array(walks.filter { $0.isWalkable || $0.stop.id == stop.id }.prefix(4)), snapshot: model.snapshot, now: t.date, theme: theme, size: 12)
+                        .environment(\.selectStop) { picked = $0 }
                 } else if model.here == nil, !model.settings.useLocation {
                     Button("Turn on location for walking times") { model.settings.useLocation = true }.controlSize(.small)
                 }
@@ -594,7 +700,7 @@ struct CompactDashboard: View {
                 let alerts = model.snapshot.alerts(relevantTo: Set((model.snapshot.boards[stop.id]?.departures ?? []).map(\.line)))
                 if !alerts.isEmpty {
                     Divider()
-                    ForEach(alerts.prefix(2)) { AlertRow($0, theme: theme, size: 11.5, lines: 3) }
+                    ForEach(alerts.prefix(2)) { AlertRow($0, theme: theme, size: 11.5) }
                 }
                 Divider()
                 HStack {
@@ -647,7 +753,8 @@ struct SettingsPane: View {
     var body: some View {
         Form {
             Section("Data") {
-                if model.keyState == .present { LabeledContent("WMATA API key") { HStack { Text("Saved in Keychain"); Button("Remove") { model.removeKey() } } } }
+                if model.usesServer { LabeledContent("Live data") { Text("Provided by MetroDesk") } }
+                else if model.keyState == .present { LabeledContent("WMATA API key") { HStack { Text("Saved in Keychain"); Button("Remove") { model.removeKey() } } } }
                 else { KeyEntry(model: model) }
                 Toggle("Demo mode (simulated data)", isOn: $model.settings.demo)
                 Picker("Refresh", selection: $model.settings.refresh) { ForEach(RefreshRate.allCases, id: \.self) { Text($0.name).tag($0) } }
@@ -723,7 +830,8 @@ struct Onboarding: View {
             Toggle("Turn on the live wallpaper", isOn: $model.settings.wallpaper.enabled)
             VStack(alignment: .leading, spacing: 10) {
                 Text("Live data").font(.headline)
-                KeyEntry(model: model) { model.settings.onboarded = true }
+                if model.usesServer { Button("Start") { model.settings.onboarded = true }.controlSize(.large).buttonStyle(.borderedProminent) }
+                else { KeyEntry(model: model) { model.settings.onboarded = true } }
             }
             Button("Explore with demo data") { model.settings.demo = true; model.settings.onboarded = true }
             Spacer(minLength: 0)

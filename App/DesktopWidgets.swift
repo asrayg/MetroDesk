@@ -42,17 +42,19 @@ final class WalkService {
 struct DesktopWidgetView: View {
     @ObservedObject var model: AppModel
     let id: UUID
+    @State private var focus: StopRef?
+    @State private var train: String?
     var body: some View {
         if let w = model.settings.desktopWidgets.first(where: { $0.id == id }) {
-            let theme = Theme.of(model.settings.theme), stop = model.stop(for: w)
+            let theme = Theme.of(model.settings.theme), home = model.stop(for: w), stop = focus ?? home
             TimelineView(.periodic(from: Date(timeIntervalSince1970: 0), by: 5)) { t in
-                let c = WidgetContent(snapshot: model.snapshot, network: model.network, stop: stop, themeID: model.settings.theme, date: t.date,
-                                      buffer: model.settings.commute.bufferMinutes)
+                let c = with(home, WidgetContent(snapshot: model.snapshot, network: model.network, stop: stop, themeID: model.settings.theme, date: t.date,
+                                      buffer: model.settings.commute.bufferMinutes))
                 VStack(alignment: .leading, spacing: 6) {
                     switch w.size {
                     case .small: SmallWidgetView(c)
                     case .medium: MediumWidgetView(c)
-                    case .large: LargeWidgetView(c, live: model.railMotion)
+                    case .large: LargeWidgetView(c, live: model.railMotion, selected: train) { train = $0 }
                     }
                     if model.here == nil, w.size != .small {
                         Button(model.settings.useLocation ? "Location is unavailable. Set it by hand" : "Turn on location for walking times") {
@@ -64,6 +66,10 @@ struct DesktopWidgetView: View {
             .padding(17).frame(width: w.size.points.width, height: w.size.points.height)
             .background(theme.background.opacity(0.96), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.13), lineWidth: 1))
+            .overlay(alignment: .bottom) { if let train { TrainCard(model: model, id: train) { self.train = nil }.id(train).padding(10) } }
+            .environment(\.selectStop) { focus = $0.id == home.id ? nil : $0 }
+            .onChange(of: home) { _ in focus = nil }
+            .onChange(of: w.size) { _ in train = nil }
             .contentShape(Rectangle())
             .contextMenu {
                 Picker("Size", selection: binding(\.size)) { ForEach(DesktopWidget.Size.allCases, id: \.self) { Text($0.name).tag($0) } }
@@ -78,11 +84,15 @@ struct DesktopWidgetView: View {
             .environment(\.colorScheme, .dark)
         }
     }
+    private func with(_ home: StopRef, _ c: WidgetContent) -> WidgetContent { var c = c; c.home = home; return c }
     private func binding<T>(_ k: WritableKeyPath<DesktopWidget, T>) -> Binding<T> where T: Hashable {
         Binding(get: { (model.settings.desktopWidgets.first { $0.id == id } ?? DesktopWidget())[keyPath: k] },
                 set: { v in if let i = model.settings.desktopWidgets.firstIndex(where: { $0.id == id }) { model.settings.desktopWidgets[i][keyPath: k] = v } })
     }
 }
+
+/// Takes clicks without needing the app to be active first.
+final class ClickThroughHost<V: View>: NSHostingView<V> { override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true } }
 
 @MainActor
 final class DesktopWidgetController {
@@ -121,7 +131,7 @@ final class DesktopWidgetController {
             p.backgroundColor = .clear
             p.hasShadow = true
             p.title = "MetroDesk Widget"
-            p.contentView = NSHostingView(rootView: DesktopWidgetView(model: model, id: w.id))
+            p.contentView = ClickThroughHost(rootView: DesktopWidgetView(model: model, id: w.id))
             p.setFrameAutosaveName("widget-\(w.id)")
             p.setContentSize(s)
             keepOnScreen(p)

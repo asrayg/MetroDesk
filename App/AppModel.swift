@@ -23,6 +23,9 @@ final class AppModel: ObservableObject {
     let reminders = ReminderService()
     private let walking = WalkService()
     private var walks: [Walk]?
+    /// Station and train picked by clicking the wallpaper.
+    @Published var focusStop: StopRef?
+    @Published var wallpaperTrain: String?
     var openPane: ((Pane) -> Void)?
     private let keychain = KeychainStore()
     private let keyBox = KeyBox()
@@ -48,7 +51,7 @@ final class AppModel: ObservableObject {
         let cached = store.load(TransitSnapshot.self, "snapshot")
         snapshot = cached.flatMap { $0.isDemo == s.demo ? $0 : nil } ?? TransitSnapshot(isDemo: s.demo)
         let box = keyBox
-        client = WMATAClient { box.value }
+        client = WMATAClient(server: Self.server) { box.value }
         walks = snapshot.walks
         location.$coordinate.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.updateWalks() }.store(in: &bag)
         location.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
@@ -57,7 +60,17 @@ final class AppModel: ObservableObject {
 
     // MARK: Key
 
+    /// Relay that supplies live data without a personal key. Set at build time with METRODESK_SERVER; empty in source builds.
+    static let server: URL? = {
+        #if DEBUG
+        if let s = ProcessInfo.processInfo.environment["METRODESK_SERVER"] { return URL(string: s) }
+        #endif
+        return (Bundle.main.object(forInfoDictionaryKey: "MetroDeskServer") as? String).flatMap { $0.isEmpty ? nil : URL(string: "https://" + $0) }
+    }()
+    var usesServer: Bool { Self.server != nil }
+
     private func loadKey() {
+        if usesServer { keyState = .present; return }
         #if DEBUG
         if let k = ProcessInfo.processInfo.environment["METRODESK_KEY"] { keyBox.value = k; keyState = .present; return }
         #endif
@@ -150,6 +163,12 @@ final class AppModel: ObservableObject {
     /// Trains only: buses would bury a small map.
     var railMotion: VehicleMotion { motion.only(.rail) }
 
+    /// WMATA's predicted stop times, fetched only while a train is selected on the map.
+    func tripUpdates() async -> [GTFSRealtime.TripUpdate] {
+        guard !settings.demo, keyState == .present else { return [] }
+        return (try? await client.railTripUpdates().tripUpdates) ?? []
+    }
+
     func refreshNow() { due = [:]; startLoop() }
 
     private func startLoop() {
@@ -218,7 +237,17 @@ final class AppModel: ObservableObject {
                 let trains = Mapping.trains(realtime: rt, positions: positions, network: network, locator: locator, now: Date())
                 // Nothing placeable from a partial answer is a failure, not an empty railway.
                 if trains.isEmpty, let failure { throw failure }
-                update = { s in s.vehicles = trains + s.vehicles.filter { $0.kind == .bus } }
+                update = { s in
+                    // One of the two feeds can fail alone; a train still on the same line keeps the destination it last reported.
+                    let old = Dictionary(s.vehicles.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                    let merged = trains.map { t -> Vehicle in
+                        guard t.destination == nil, let o = old[t.id], o.line == t.line, t.reportedAt.timeIntervalSince(o.reportedAt) < 180 else { return t }
+                        var t = t
+                        t.destination = o.destination; t.cars = t.cars ?? o.cars; t.bearing = t.bearing ?? o.bearing
+                        return t
+                    }
+                    s.vehicles = merged + s.vehicles.filter { $0.kind == .bus }
+                }
             case .buses:
                 let buses: [Vehicle]
                 do { buses = Mapping.buses(try await client.busPositions(), now: Date()) }

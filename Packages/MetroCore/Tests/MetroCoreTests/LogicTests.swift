@@ -201,6 +201,43 @@ final class LogicTests: XCTestCase {
         XCTAssertTrue(north < 90 || north > 270, "\(north)")
         XCTAssertNil(net.heading(line: .red, at: c, destination: nil))
     }
+    func testTrainDistanceFollowsTrack() {
+        func train(_ at: String, to: String, line: String = "OR") -> Vehicle {
+            Vehicle(id: "rail-7", kind: .rail, line: line, coordinate: net.station(code: at)!.coordinate, destination: net.station(code: to)!.name, reportedAt: now, source: .reported)
+        }
+        let rosslyn = net.station(code: "C05")!
+        var t = GTFSRealtime.TripUpdate(); t.vehicleID = "7"
+        var s = GTFSRealtime.StopTime(); s.stopID = "PF_C05_1"; s.arrival = now.addingTimeInterval(240); t.stops = [s]
+        // Clarendon to Rosslyn: Court House, then Rosslyn.
+        let d = net.distance(of: train("K02", to: "D13"), to: rosslyn, updates: [t], now: now)
+        guard case .approaching(let m, let n) = d.status else { return XCTFail("\(d)") }
+        XCTAssertEqual(n, 2); XCTAssertTrue((2000...3500).contains(m), "\(m)")
+        XCTAssertEqual(d.arrival, s.arrival)
+        XCTAssertEqual(net.distance(of: train("K02", to: "K08"), to: rosslyn, now: now).status, .passed)
+        XCTAssertEqual(net.distance(of: train("C05", to: "K08"), to: rosslyn, now: now).status, .atStation)
+        XCTAssertEqual(net.distance(of: train("A08", to: "A15", line: "RD"), to: rosslyn, now: now).status, .notServed)
+        var lost = train("K02", to: "D13"); lost.destination = nil
+        XCTAssertEqual(net.distance(of: lost, to: rosslyn, now: now).status, .unknown)
+        var last = GTFSRealtime.StopTime(); last.stopID = "PF_D13_1"; t.stops.append(last)
+        guard case .approaching(_, 2) = net.distance(of: lost, to: rosslyn, updates: [t], now: now).status else { return XCTFail("trip's last stop should supply the direction") }
+    }
+    func testRelayRequestsCarryNoKey() {
+        let relay = WMATAClient(budget: RequestBudget(persistent: false), server: URL(string: "https://relay.test")) { "secret" }.request("Misc/Validate", key: "secret")
+        XCTAssertNil(relay.value(forHTTPHeaderField: "api_key"))
+        XCTAssertEqual(relay.url?.host, "relay.test")
+        let direct = WMATAClient(budget: RequestBudget(persistent: false)) { "secret" }.request("Misc/Validate", key: "secret")
+        XCTAssertEqual(direct.value(forHTTPHeaderField: "api_key"), "secret")
+        XCTAssertEqual(direct.url?.host, "api.wmata.com")
+    }
+    func testClickFindsNearestTrain() {
+        let c = net.station(code: "C05")!.coordinate, size = CGSize(width: 400, height: 300)
+        let proj = MapProjection(style: .geographic, bounds: MapProjection.bounds(.favorite, network: net, favorite: c), size: size, frame: CGRect(origin: .zero, size: size))
+        var m = VehicleMotion()
+        m.update([Vehicle(id: "a", kind: .rail, line: "OR", coordinate: c, reportedAt: now, source: .reported)], now: .distantPast)
+        let p = proj.point(c)
+        XCTAssertEqual(m.train(at: CGPoint(x: p.x + 9, y: p.y), projection: proj, now: now)?.id, "a")
+        XCTAssertNil(m.train(at: CGPoint(x: p.x + 60, y: p.y), projection: proj, now: now))
+    }
     func testLeaveAdviceUsesWalkingTime() {
         var s = TransitSnapshot()
         let deps = [3.0, 12].map { Departure(id: "\($0)", kind: .rail, line: "OR", destination: "Vienna", arrival: now.addingTimeInterval($0 * 60)) }

@@ -1,12 +1,28 @@
 import MetroCore
 import SwiftUI
 
+/// Where each clickable stop is drawn. The wallpaper sits under Finder's desktop, so it hit-tests clicks itself.
+public struct StopFrames: PreferenceKey {
+    public static let defaultValue: [StopRef: CGRect] = [:]
+    public static func reduce(value: inout [StopRef: CGRect], nextValue: () -> [StopRef: CGRect]) { value.merge(nextValue()) { $1 } }
+}
+private struct SelectStopKey: EnvironmentKey { static let defaultValue: ((StopRef) -> Void)? = nil }
+extension EnvironmentValues {
+    /// Set by the app where rows can be clicked. WidgetKit leaves it nil.
+    public var selectStop: ((StopRef) -> Void)? {
+        get { self[SelectStopKey.self] }
+        set { self[SelectStopKey.self] = newValue }
+    }
+}
+
 /// Widget layouts, shared by the WidgetKit extension and the app's own desktop widgets.
 public struct WidgetContent: Sendable {
     public var snapshot: TransitSnapshot, network: TransitNetwork, stop: StopRef, themeID: ThemeID
     /// nil shows both directions.
     public var direction: String?
     public var showBuses: Bool, date: Date, buffer: Int
+    /// The usual stop, kept first in the nearby list while another is being looked at.
+    public var home: StopRef?
     public init(snapshot: TransitSnapshot, network: TransitNetwork, stop: StopRef, themeID: ThemeID, direction: String? = nil,
                 showBuses: Bool = false, date: Date, buffer: Int = 2) {
         self.snapshot = snapshot; self.network = network; self.stop = stop; self.themeID = themeID
@@ -44,7 +60,10 @@ public struct WidgetContent: Sendable {
         return m <= 0 ? "Leave now" : "Leave in \(m) min"
     }
     /// Other walkable stations, for when a different one suits better.
-    var others: [Walk] { (snapshot.walks ?? []).filter { $0.stop.kind == .rail && $0.isWalkable && $0.stop.id != stop.id } }
+    var others: [Walk] {
+        let all = (snapshot.walks ?? []).filter { $0.stop.kind == .rail && $0.isWalkable && $0.stop.id != stop.id }
+        return all.filter { $0.stop.id == home?.id } + all.filter { $0.stop.id != home?.id }
+    }
 }
 
 struct WidgetHeader: View {
@@ -90,6 +109,7 @@ struct WalkLine: View {
 /// Nearby stations with walking time and the next train there.
 public struct NearbyStrip: View {
     let walks: [Walk], snapshot: TransitSnapshot, now: Date, theme: Theme, size: CGFloat
+    @Environment(\.selectStop) private var select
     public init(walks: [Walk], snapshot: TransitSnapshot, now: Date, theme: Theme, size: CGFloat) {
         self.walks = walks; self.snapshot = snapshot; self.now = now; self.theme = theme; self.size = size
     }
@@ -100,18 +120,25 @@ public struct NearbyStrip: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: size * 0.55) {
             ForEach(walks) { w in
-                HStack(spacing: size * 0.55) {
-                    Image(systemName: "figure.walk").font(.system(size: size * 0.9)).foregroundStyle(theme.secondary)
-                    Text(w.shortLabel).font(.transit(size, .bold)).foregroundStyle(theme.primary).fixedSize()
-                    Text(w.stop.name).font(.transit(size)).foregroundStyle(theme.secondary).lineLimit(1)
-                    Spacer(minLength: 2)
-                    if let d = next(w) {
-                        LineBadge(d, size: size * 1.15, theme: theme)
-                        Text(d.label(at: now)).font(.transit(size, .bold)).foregroundStyle(theme.primary).frame(minWidth: size * 1.8, alignment: .trailing)
-                    }
-                }.accessibilityElement(children: .combine)
+                if let select {
+                    Button { select(w.stop) } label: { row(w).contentShape(Rectangle()) }.buttonStyle(.plain).help("Show trains at \(w.stop.name)")
+                } else { row(w) }
             }
         }
+    }
+    private func row(_ w: Walk) -> some View {
+        HStack(spacing: size * 0.55) {
+            Image(systemName: "figure.walk").font(.system(size: size * 0.9)).foregroundStyle(theme.secondary)
+            Text(w.shortLabel).font(.transit(size, .bold)).foregroundStyle(theme.primary).fixedSize()
+            Text(w.stop.name).font(.transit(size)).foregroundStyle(theme.secondary).lineLimit(1)
+            Spacer(minLength: 2)
+            if let d = next(w) {
+                LineBadge(d, size: size * 1.15, theme: theme)
+                Text(d.label(at: now)).font(.transit(size, .bold)).foregroundStyle(theme.primary).frame(minWidth: size * 1.8, alignment: .trailing)
+            }
+        }
+        .background(GeometryReader { g in Color.clear.preference(key: StopFrames.self, value: [w.stop: g.frame(in: .global)]) })
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -189,12 +216,16 @@ struct DirectionColumns: View {
 public struct LargeWidgetView: View {
     let c: WidgetContent
     /// Supplied by the app's desktop widget so trains move; WidgetKit draws a still.
-    let live: VehicleMotion?
-    public init(_ c: WidgetContent, live: VehicleMotion? = nil) { self.c = c; self.live = live }
+    let live: VehicleMotion?, selected: String?, onTrain: ((String?) -> Void)?
+    public init(_ c: WidgetContent, live: VehicleMotion? = nil, selected: String? = nil, onTrain: ((String?) -> Void)? = nil) {
+        self.c = c; self.live = live; self.selected = selected; self.onTrain = onTrain
+    }
     public var body: some View {
         GeometryReader { g in
             let tall = g.size.height > 420
-            let size = CGSize(width: g.size.width, height: g.size.height * (tall ? 0.44 : 0.38))
+            // The map gives up height so the alert can be read in full.
+            let extra = alert.map { AlertRow.height($0, size: 10.5, width: g.size.width) - (tall ? 48 : 26) } ?? 0
+            let size = CGSize(width: g.size.width, height: max(tall ? 120 : 84, g.size.height * (tall ? 0.44 : 0.38) - max(0, extra)))
             VStack(alignment: .leading, spacing: 10) {
                 map(size)
                 HStack {
@@ -208,7 +239,7 @@ public struct LargeWidgetView: View {
                     NearbyStrip(walks: Array(c.others.prefix(tall ? 2 : 1)), snapshot: c.snapshot, now: c.date, theme: c.theme, size: 11)
                 }
                 Spacer(minLength: 0)
-                if let a = alert { AlertRow(a, theme: c.theme, size: 10.5, lines: tall ? 2 : 1) }
+                if let a = alert { AlertRow(a, theme: c.theme, size: 10.5) }
             }
         }
     }
@@ -219,7 +250,10 @@ public struct LargeWidgetView: View {
                                  frame: CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
         return ZStack {
             NetworkLayer(network: c.network, projection: proj, themeID: c.themeID, favorites: [c.stop.stopID], lineWidth: 3.2, labels: true, fillsBackground: false).equatable()
-            if let live { VehicleLayer(motion: live, projection: proj, themeID: c.themeID, lineWidth: 3.2) }
+            if let live {
+                VehicleLayer(motion: live, projection: proj, themeID: c.themeID, lineWidth: 3.2, selected: selected)
+                if let onTrain { Color.clear.contentShape(Rectangle()).onTapGesture { p in onTrain(live.train(at: p, projection: proj, now: Date())?.id) } }
+            }
             else { VehicleLayer(motion: still, projection: proj, themeID: c.themeID, lineWidth: 3.2, at: c.date) }
         }
         .frame(width: size.width, height: size.height)
