@@ -92,7 +92,7 @@ public struct WallpaperScene: View {
     static func margin(_ size: CGSize) -> CGFloat { max(24, min(size.width, size.height) * 0.045) }
 
     public static func projection(size: CGSize, safe: EdgeInsets, settings: AppSettings, network: TransitNetwork) -> MapProjection {
-        let m = margin(size), left = panelWidth(size) + m * 2.4
+        let m = margin(size), left = panelWidth(size) + m * 4
         let frame = CGRect(x: left, y: safe.top + m, width: max(100, size.width - left - m * 2.2),
                            height: max(100, size.height - safe.top - safe.bottom - m * 2))
         return MapProjection(style: settings.wallpaper.style,
@@ -114,9 +114,9 @@ public struct WallpaperScene: View {
                          favorites: Set(s.favorites.filter { $0.kind == .rail }.map(\.stopID)), lineWidth: lw, labels: true,
                          fillsBackground: false).equatable()
             VehicleLayer(motion: shown, projection: proj, themeID: s.theme, lineWidth: lw, at: input.stillDate)
-            LinearGradient(stops: [.init(color: theme.background, location: 0), .init(color: theme.background, location: (w + m * 1.2) / (w + m * 3.2)),
+            LinearGradient(stops: [.init(color: theme.background, location: 0), .init(color: theme.background, location: (w + m * 1.2) / (w + m * 2.2)),
                                    .init(color: theme.background.opacity(0), location: 1)], startPoint: .leading, endPoint: .trailing)
-                .frame(width: w + m * 3.2)
+                .frame(width: w + m * 2.2)
             Group {
                 if let d = input.stillDate { panel(d, theme, w, m) } else {
                     TimelineView(.periodic(from: Date(timeIntervalSince1970: 0), by: 5)) { t in panel(t.date, theme, w, m) }
