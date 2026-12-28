@@ -8,6 +8,6 @@ xcuserdata/
 *.zip
 .env
 .swiftpm/
-server/.wrangler/
+.wrangler/
 server/.dev.vars
 server/node_modules/

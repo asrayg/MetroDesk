@@ -5,7 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${TEAM_ID:?}" "${METRODESK_SERVER:?host name of the deployed relay, without https://}"
-curl -fsS -o /dev/null "https://$METRODESK_SERVER/StationPrediction.svc/json/GetPrediction/All" || { echo "The relay isn't answering; the app would have no data." >&2; exit 1; }
+if [[ "${1:-}" == "--upload" ]]; then
+  curl -fsS -o /dev/null "https://$METRODESK_SERVER/StationPrediction.svc/json/GetPrediction/All" || { echo "The relay isn't answering; the app would have no data." >&2; exit 1; }
+fi
 xcodegen generate --quiet
 rm -rf build/store; mkdir -p build/store
 xcodebuild archive -project MetroDesk.xcodeproj -scheme MetroDesk -configuration Release -archivePath build/store/MetroDesk.xcarchive \
